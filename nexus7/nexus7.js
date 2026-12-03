@@ -1960,6 +1960,9 @@
   var ACTIVE_W = 640;
   var SRC_H = 256;
   var COLS = 88;
+  var WIDE_COLS = 106; // 13 left + 80 center (4:3 exact) + 13 right = 848 HIRES px (16:9 PAL)
+  var WIDE_COL_OFFSET = 5; // wx=0 -> col=-5, wx=5 -> col=0, wx=13 -> col=8 (4:3 left edge)
+  var WIDE_W = WIDE_COLS * 8; // 848 HIRES px
   var DEPTH_STEPS = 40;
   var ELEV_LEVELS = 32;
   var HEIGHT_LEVELS = 64;
@@ -1967,7 +1970,8 @@
   var LOGO_W_BYTES = 22;
   var LOGO_W = LOGO_W_BYTES * 8; // 176 HIRES px
   var LOGO_H = 74;
-  var LOGO_X_BYTE = 66; // Exact verbatim `adda.w #$42` (`66*8 - 64 = 464`)
+  var LOGO_X_BYTE = 66; // Exact verbatim `adda.w #$42` (`66*8 - 64 = 464`, flush top-right in 4:3)
+  var WIDE_LOGO_X_BYTE = WIDE_COLS - LOGO_W_BYTES; // 84 (`x = 672..847`, flush top-right in 16:9)
 
   var BLACK_ABGR = packAbgr(0, 0, 0);
   var WHITE_ABGR = packAbgr(255, 255, 255);
@@ -2016,10 +2020,13 @@
       this.projTable = new Uint16Array(ELEV_LEVELS * DEPTH_STEPS * HEIGHT_LEVELS);
       this.logoPixels = new Uint8Array(LOGO_W * LOGO_H);
       this.voxelPlane = new Uint8Array(COLS * SRC_H);
+      this.widePlane = new Uint8Array(WIDE_COLS * SRC_H);
       this.lineRgb = new Uint32Array(SRC_W);
       this.livePal = new Uint32Array(32);
       this.rayDx = new Int32Array(COLS);
       this.rayDy = new Int32Array(COLS);
+      this.wideRayDx = new Int32Array(WIDE_COLS);
+      this.wideRayDy = new Int32Array(WIDE_COLS);
       this.prng = new Uint16Array([0xFDF6, 0x7EFF, 0xE803, 0xFE20]);
 
       this._initDitherTable();
@@ -2044,7 +2051,9 @@
       this.glitchVbl = 0;
       this.flashWhite = false;
       this.voxelDirty = false;
+      this.wideDirty = false;
       this.voxelPlane.fill(0);
+      this.widePlane.fill(0);
       this._updatePalette();
     };
 
@@ -2155,6 +2164,7 @@
       this.dirX = this.sin4k[yawIdx];
       this.dirY = this.sin4k[yawIdx + 1024];
       this.voxelDirty = true;
+      this.wideDirty = true;
     };
 
 
@@ -2261,6 +2271,98 @@
     };
 
 
+  /** Extended 16:9 ray fan (`106` columns = `col -5..100`, bit-exact on center `col 8..87`). */
+  Part02Voxel.prototype._buildWideRayFan = function () {
+      var sx = this.dirX >> 6;
+      var sy = this.dirY >> 6;
+      var rdx = this.wideRayDx;
+      var rdy = this.wideRayDy;
+      var mid = 44 + WIDE_COL_OFFSET; // 49 (`col = 44`)
+
+      var d0 = 0, d1 = 0, d2 = this.dirY, d3 = (-this.dirX) | 0;
+      var rightN = WIDE_COLS - mid; // 57 (`col = 44..100`)
+      for (var k = 0; k < rightN; k++) {
+        d0 = (d0 + sx) | 0;
+        d1 = (d1 + sy) | 0;
+        d2 = (d2 + sx + sx) | 0;
+        d3 = (d3 + sy + sy) | 0;
+        rdx[mid + k] = ((d2 - d0) << 1) | 0;
+        rdy[mid + k] = ((d3 - d1) << 1) | 0;
+      }
+
+      d0 = 0; d1 = 0; d2 = this.dirY; d3 = (-this.dirX) | 0;
+      for (var k = 0; k < mid; k++) { // 49 (`col = 43..-5`)
+        d0 = (d0 - sx) | 0;
+        d1 = (d1 - sy) | 0;
+        d2 = (d2 - sx - sx) | 0;
+        d3 = (d3 - sy - sy) | 0;
+        rdx[mid - 1 - k] = ((d2 - d0) << 1) | 0;
+        rdy[mid - 1 - k] = ((d3 - d1) << 1) | 0;
+      }
+    };
+
+
+  /** Extended 16:9 raymarch (`106` columns = `848 × 256` HIRES, identical camera elevation). */
+  Part02Voxel.prototype._raycastWidePlane = function () {
+      var plane = this.widePlane;
+      plane.fill(0);
+
+      var stepX = divTrunc(this.dirX, 3);
+      var stepY = divTrunc(this.dirY, 3);
+      var baseOriginX = (this.camX - Math.imul(this.dirX, 14)) | 0;
+      var baseOriginY = (this.camY - Math.imul(this.dirY, 14)) | 0;
+
+      // Sample camera elevation at exact original `col = 0` origin so center 640px is bit-identical
+      var camMx = (baseOriginX >>> 16) & 511;
+      var camMy = (baseOriginY >>> 16) & 511;
+      var camH = this.voxelMap[(camMy << 9) | camMx] & 0xFF;
+      var elevRaw = camH >> 1;
+      var elev = elevRaw > ELEV_LEVELS - 1 ? ELEV_LEVELS - 1 : elevRaw;
+      var projBase = elev * DEPTH_STEPS * HEIGHT_LEVELS;
+
+      var originX = (baseOriginX - Math.imul(stepX, WIDE_COL_OFFSET)) | 0;
+      var originY = (baseOriginY - Math.imul(stepY, WIDE_COL_OFFSET)) | 0;
+
+      var vmap = this.voxelMap;
+      var pt = this.projTable;
+      var dith = this.ditherTable;
+      var dithMax = dith.length - 1;
+      var rdxArr = this.wideRayDx;
+      var rdyArr = this.wideRayDy;
+
+      for (var col = 0; col < WIDE_COLS; col++) {
+        var horizonY = SRC_H;
+        var rx = originX;
+        var ry = originY;
+        var rdx = rdxArr[col];
+        var rdy = rdyArr[col];
+
+        for (var step = 0; step < DEPTH_STEPS; step++) {
+          rx = (rx + rdx) | 0;
+          ry = (ry + rdy) | 0;
+          var mx = (rx >>> 16) & 511;
+          var my = (ry >>> 16) & 511;
+          var sample = vmap[(my << 9) | mx];
+          var h = sample & 0x3F;
+          var sy = pt[projBase + step * HEIGHT_LEVELS + h];
+
+          if (sy === 0) break;
+          if (sy < horizonY) {
+            var dithIdx = sample < dithMax ? sample : dithMax;
+            for (var y = sy; y < horizonY; y++) {
+              plane[y * WIDE_COLS + col] = dith[dithIdx];
+              if (dithIdx < dithMax) dithIdx++;
+            }
+            horizonY = sy;
+          }
+        }
+
+        originX = (originX + stepX) | 0;
+        originY = (originY + stepY) | 0;
+      }
+    };
+
+
   /** Renders the `$04:3A..$04:3F` glitch-collapse transition over Part 1's buffer. */
   Part02Voxel.prototype.renderGlitch = function (p1, outFb, width, height) {
       outFb.fill(BLACK_ABGR, 0, width * height);
@@ -2326,18 +2428,111 @@
     };
 
 
-  /** Renders the active 640×256 PAL crop (`x = 64..703` of 704px) + Andromeda logo. */
+  /** Renders the active 640×256 PAL crop (`x = 64..703`) or 16:9 `848×256` (`424×256`) + logo. */
   Part02Voxel.prototype.renderVoxel = function (outFb, width, height) {
+      var skyCol = this.livePal[31];
+      var voxelCol = this.livePal[0];
+      var pal = this.livePal;
+      var logo = this.logoPixels;
+
+      // Native 16:9 Widescreen HIRES (`848×256`, 106 byte columns, logo pinned to top-right corner)
+      if (width === WIDE_W && height === SRC_H) {
+        if (this.wideDirty) {
+          this.wideDirty = false;
+          this._buildWideRayFan();
+          this._raycastWidePlane();
+        }
+        var plane = this.widePlane;
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var planeOff = sy * WIDE_COLS;
+          var dstBase = sy * WIDE_W;
+          var inLogoY = sy < LOGO_H;
+          var logoRow = inLogoY ? sy * LOGO_W : 0;
+
+          for (var wx = 0; wx < WIDE_COLS; wx++) {
+            var vbyte = plane[planeOff + wx];
+            var dxBase = dstBase + (wx << 3);
+            if (inLogoY && wx >= WIDE_LOGO_X_BYTE && wx < WIDE_LOGO_X_BYTE + LOGO_W_BYTES) {
+              var lOff = logoRow + ((wx - WIDE_LOGO_X_BYTE) << 3);
+              for (var bitI = 0; bitI < 8; bitI++) {
+                var lcol = logo[lOff + bitI];
+                outFb[dxBase + bitI] = lcol !== 0
+                  ? pal[lcol]
+                  : (((vbyte >>> (7 - bitI)) & 1) !== 0 ? voxelCol : skyCol);
+              }
+            } else if (vbyte === 0) {
+              outFb[dxBase] = skyCol; outFb[dxBase + 1] = skyCol;
+              outFb[dxBase + 2] = skyCol; outFb[dxBase + 3] = skyCol;
+              outFb[dxBase + 4] = skyCol; outFb[dxBase + 5] = skyCol;
+              outFb[dxBase + 6] = skyCol; outFb[dxBase + 7] = skyCol;
+            } else if (vbyte === 0xFF) {
+              outFb[dxBase] = voxelCol; outFb[dxBase + 1] = voxelCol;
+              outFb[dxBase + 2] = voxelCol; outFb[dxBase + 3] = voxelCol;
+              outFb[dxBase + 4] = voxelCol; outFb[dxBase + 5] = voxelCol;
+              outFb[dxBase + 6] = voxelCol; outFb[dxBase + 7] = voxelCol;
+            } else {
+              outFb[dxBase]     = (vbyte & 0x80) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 1] = (vbyte & 0x40) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 2] = (vbyte & 0x20) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 3] = (vbyte & 0x10) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 4] = (vbyte & 0x08) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 5] = (vbyte & 0x04) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 6] = (vbyte & 0x02) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 7] = (vbyte & 0x01) !== 0 ? voxelCol : skyCol;
+            }
+          }
+        }
+        return;
+      }
+
+      // Native 16:9 Widescreen LoRes (`424×256` adaptive low-CPU path)
+      if (width === (WIDE_W >> 1) && height === SRC_H) {
+        if (this.wideDirty) {
+          this.wideDirty = false;
+          this._buildWideRayFan();
+          this._raycastWidePlane();
+        }
+        var plane = this.widePlane;
+        var halfW = WIDE_W >> 1;
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var planeOff = sy * WIDE_COLS;
+          var dstBase = sy * halfW;
+          var inLogoY = sy < LOGO_H;
+          var logoRow = inLogoY ? sy * LOGO_W : 0;
+
+          for (var wx = 0; wx < WIDE_COLS; wx++) {
+            var vbyte = plane[planeOff + wx];
+            var dxBase = dstBase + (wx << 2);
+            if (inLogoY && wx >= WIDE_LOGO_X_BYTE && wx < WIDE_LOGO_X_BYTE + LOGO_W_BYTES) {
+              var lOff = logoRow + ((wx - WIDE_LOGO_X_BYTE) << 3);
+              var l0 = logo[lOff], l1 = logo[lOff + 2], l2 = logo[lOff + 4], l3 = logo[lOff + 6];
+              outFb[dxBase]     = l0 !== 0 ? pal[l0] : ((vbyte & 0x80) !== 0 ? voxelCol : skyCol);
+              outFb[dxBase + 1] = l1 !== 0 ? pal[l1] : ((vbyte & 0x20) !== 0 ? voxelCol : skyCol);
+              outFb[dxBase + 2] = l2 !== 0 ? pal[l2] : ((vbyte & 0x08) !== 0 ? voxelCol : skyCol);
+              outFb[dxBase + 3] = l3 !== 0 ? pal[l3] : ((vbyte & 0x02) !== 0 ? voxelCol : skyCol);
+            } else if (vbyte === 0) {
+              outFb[dxBase] = skyCol; outFb[dxBase + 1] = skyCol;
+              outFb[dxBase + 2] = skyCol; outFb[dxBase + 3] = skyCol;
+            } else if (vbyte === 0xFF) {
+              outFb[dxBase] = voxelCol; outFb[dxBase + 1] = voxelCol;
+              outFb[dxBase + 2] = voxelCol; outFb[dxBase + 3] = voxelCol;
+            } else {
+              outFb[dxBase]     = (vbyte & 0x80) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 1] = (vbyte & 0x20) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 2] = (vbyte & 0x08) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 3] = (vbyte & 0x02) !== 0 ? voxelCol : skyCol;
+            }
+          }
+        }
+        return;
+      }
+
       if (this.voxelDirty) {
         this.voxelDirty = false;
         this._buildRayFan();
         this._raycastVoxelPlane();
       }
-      var skyCol = this.livePal[31];
-      var voxelCol = this.livePal[0];
-      var pal = this.livePal;
       var plane = this.voxelPlane;
-      var logo = this.logoPixels;
 
       // Fast direct 640×256 path (skips cropped bytes 0..7 + zero lineRgb / sxFp overhead)
       if (width === ACTIVE_W && height === SRC_H) {
@@ -2454,9 +2649,9 @@
         }
       }
     };
-    return { SRC_W: SRC_W, ACTIVE_X0: ACTIVE_X0, ACTIVE_W: ACTIVE_W, SRC_H: SRC_H, Part02Voxel: Part02Voxel };
+    return { SRC_W: SRC_W, ACTIVE_X0: ACTIVE_X0, ACTIVE_W: ACTIVE_W, SRC_H: SRC_H, WIDE_W: WIDE_W, Part02Voxel: Part02Voxel };
   })();
-  var SRC_W = __mod4.SRC_W, ACTIVE_X0 = __mod4.ACTIVE_X0, ACTIVE_W = __mod4.ACTIVE_W, SRC_H = __mod4.SRC_H, Part02Voxel = __mod4.Part02Voxel;
+  var SRC_W = __mod4.SRC_W, ACTIVE_X0 = __mod4.ACTIVE_X0, ACTIVE_W = __mod4.ACTIVE_W, SRC_H = __mod4.SRC_H, WIDE_W = __mod4.WIDE_W, Part02Voxel = __mod4.Part02Voxel;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part03_title.js
@@ -8260,6 +8455,8 @@
    *      un-initialized or un-stepped frame on stage transitions!
    */
 
+  var BLACK_ABGR = packAbgr(0, 0, 0);
+
   /** Exact 16 top-level stage identifiers (18 visual scenes including 8B & 11B). */
   var ActiveStage = Object.freeze({
     PART1_INTRO: 'part1_intro',
@@ -8333,6 +8530,7 @@
       this.vblCount = 0;
       this.lastSyncWord = 0;
       this.prevStage = ActiveStage.PART1_INTRO;
+      this._fb43 = null;
     }
 
 
@@ -8527,8 +8725,42 @@
    * Renders the current frame into a little-endian Canvas2D `Uint32Array` (`0xAABBGGRR`).
    * Uses `this.prevStage` (last reset + stepped stage) so high-refresh renders never flash
    * an un-stepped stage between audio callbacks and the next 50 Hz VBL tick.
+   *
+   * When rendered into a 16:9 widescreen framebuffer (`848×256` HIRES or `424×256` LoRes),
+   * effects with native widescreen math (e.g. Part 2 Voxel Landscape) draw edge-to-edge,
+   * while fixed 4:3 artwork renders centered with crisp black pillarboxes (zero stretching).
    */
   DemoEngine.prototype.render = function (outFb, width, height) {
+      if (this.prevStage === ActiveStage.PART2_VOXEL) {
+        this.part2.renderVoxel(outFb, width, height);
+        return;
+      }
+      if (width === 640 || width === 320) {
+        this._renderStage(outFb, width, height);
+        return;
+      }
+
+      var coreW = width >= 640 ? 640 : 320;
+      var need = coreW * height;
+      if (!this._fb43 || this._fb43.length !== need) {
+        this._fb43 = new Uint32Array(need);
+      }
+      var coreFb = this._fb43;
+      this._renderStage(coreFb, coreW, height);
+
+      var padX = (width - coreW) >> 1;
+      var rightStart = padX + coreW;
+      for (var y = 0; y < height; y++) {
+        var dstRow = y * width;
+        var srcRow = y * coreW;
+        outFb.fill(BLACK_ABGR, dstRow, dstRow + padX);
+        outFb.set(coreFb.subarray(srcRow, srcRow + coreW), dstRow + padX);
+        outFb.fill(BLACK_ABGR, dstRow + rightStart, dstRow + width);
+      }
+    };
+
+
+  DemoEngine.prototype._renderStage = function (outFb, width, height) {
       switch (this.prevStage) {
         case ActiveStage.PART1_INTRO: this.part1.render(outFb, width, height); break;
         case ActiveStage.PART2_GLITCH: this.part2.renderGlitch(this.part1, outFb, width, height); break;
@@ -8973,6 +9205,7 @@
     : (typeof webkitRequestAnimationFrame === 'function' ? webkitRequestAnimationFrame : function (fn) { return setTimeout(fn, 16); });
 
   var CANVAS_W = 640;
+  var CANVAS_WIDE_W = 848;
   var CANVAS_H = 256;
   var BLACK_PIXEL = packAbgr(0, 0, 0);
   var START_PAUSE_MS = 5000;
@@ -9017,6 +9250,8 @@
     '  width: min(100dvw, calc(100dvh * 4 / 3)); height: min(100dvh, calc(100dvw * 3 / 4));',
     '  display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;',
     '  -webkit-justify-content: center; justify-content: center; background: #000; overflow: hidden; z-index: 2; }',
+    '#nexus7-stage.n7-wide { width: min(100vw, calc(100vh * 16 / 9)); height: min(100vh, calc(100vw * 9 / 16));',
+    '  width: min(100dvw, calc(100dvh * 16 / 9)); height: min(100dvh, calc(100dvw * 9 / 16)); }',
     '#nexus7-sprite { position: absolute; left: 0; top: 0; width: 20%; height: 12.5%;',
     '  display: none; pointer-events: none; z-index: 5; image-rendering: -webkit-optimize-contrast;',
     '  image-rendering: crisp-edges; image-rendering: pixelated;',
@@ -9079,8 +9314,9 @@
             '<div class="n7-group">' +
               '<button id="nexus7-pause" class="n7-btn">Pause</button>' +
               '<button id="nexus7-mute" class="n7-btn">Mute</button>' +
+              '<button id="nexus7-aspect" class="n7-btn" title="Toggle 16:9 / 4:3 (W)">16:9</button>' +
               '<button id="nexus7-fs" class="n7-btn">Fullscreen</button>' +
-              '<span class="n7-hint">H: HUD &middot; Space: Pause &middot; [ / ]: Stage &middot; F: Fullscreen &middot; R: Restart</span>' +
+              '<span class="n7-hint">H: HUD &middot; Space: Pause &middot; [ / ]: Stage &middot; W: 16:9 &middot; F: Fullscreen &middot; R: Restart</span>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -9116,18 +9352,23 @@
     var nextBtn = document.getElementById('nexus7-next');
     var pauseBtn = document.getElementById('nexus7-pause');
     var muteBtn = document.getElementById('nexus7-mute');
+    var aspectBtn = document.getElementById('nexus7-aspect');
     var fsBtn = document.getElementById('nexus7-fs');
 
+    var widescreen = false;
+    var lowResMode = false;
+
     // Legacy CSS fallback (iOS 9–11 Safari) when CSS `min()` is unsupported:
-    // compute exact 4:3 stage size in JS on resize / orientationchange.
+    // compute exact 4:3 or 16:9 stage size in JS on resize / orientationchange.
     var hasCssMin = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
       CSS.supports('width', 'min(1px, 2px)');
     function fitLegacyStage() {
       if (hasCssMin || !stage) return;
       var vw = window.innerWidth || document.documentElement.clientWidth;
       var vh = window.innerHeight || document.documentElement.clientHeight;
-      var w = Math.min(vw, (vh * 4) / 3);
-      var h = Math.min(vh, (vw * 3) / 4);
+      var ar = widescreen ? (16 / 9) : (4 / 3);
+      var w = Math.min(vw, vh * ar);
+      var h = Math.min(vh, vw / ar);
       stage.style.width = Math.floor(w) + 'px';
       stage.style.height = Math.floor(h) + 'px';
     }
@@ -9175,6 +9416,24 @@
       canvas.height = renderH;
       imgData = ctx2d.createImageData(renderW, renderH);
       fb32 = new Uint32Array(imgData.data.buffer);
+      fb32.fill(BLACK_PIXEL);
+    }
+
+    function applyAspectMode(useWide) {
+      widescreen = !!useWide;
+      if (stage) {
+        if (widescreen) stage.classList.add('n7-wide');
+        else stage.classList.remove('n7-wide');
+      }
+      var targetW = widescreen
+        ? (lowResMode ? (CANVAS_WIDE_W >> 1) : CANVAS_WIDE_W)
+        : (lowResMode ? (CANVAS_W >> 1) : CANVAS_W);
+      setRenderWidth(targetW);
+      if (sprCanvas) {
+        sprCanvas.style.width = widescreen ? ((128 * 100 / CANVAS_WIDE_W).toFixed(4) + '%') : '20%';
+        sprLastHx = -99999;
+      }
+      fitLegacyStage();
     }
 
     // Populate 18-stage jump selector (hidden behind `H`)
@@ -9269,6 +9528,18 @@
 
       if (fsBtn && !reqFsFn && !iosVideo) {
         fsBtn.style.display = 'none';
+      }
+
+      // Automatically engage respectful 16:9 widescreen (`848×256`) on widescreen displays
+      // (16:9 TVs, laptops, ultrawides) while keeping 4:3 displays (iPad 2) and iPhone
+      // 4:3 `captureStream` fullscreen strictly 4:3. Toggle anytime with `W` or HUD button.
+      var initVw = window.innerWidth || (document.documentElement ? document.documentElement.clientWidth : 640);
+      var initVh = window.innerHeight || (document.documentElement ? document.documentElement.clientHeight : 480);
+      if (!iosVideo && initVh > 0 && (initVw / initVh) >= 1.48) {
+        applyAspectMode(true);
+      }
+      if (aspectBtn && iosVideo) {
+        aspectBtn.style.display = 'none';
       }
 
       var starting = false;
@@ -9516,6 +9787,21 @@
         }
         pauseBtn.textContent = engine.paused ? 'Resume' : 'Pause';
         muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
+        if (aspectBtn) aspectBtn.textContent = widescreen ? '16:9' : '4:3';
+      }
+
+      function toggleWidescreen() {
+        if (iosVideo) return;
+        applyAspectMode(!widescreen);
+        if (started) {
+          engine.render(fb32, renderW, renderH);
+          presentFrame();
+          updateHardwareSprite();
+        } else {
+          fb32.fill(BLACK_PIXEL);
+          presentFrame();
+        }
+        updateHud();
       }
 
       function jumpToStageId(id) {
@@ -9599,10 +9885,11 @@
         // Adaptive low-CPU guard (never triggers on modern devices or fast 4-core TVs):
         // require 8 consecutive slow frames (> 28 ms at 640×256) so transient GC spikes
         // don't downgrade Smart TVs, while 2011 iPad 2 still drops to 320×256 in ~0.3 s.
-        if (rMs > 28 && renderW > 320) {
+        if (rMs > 28 && !lowResMode) {
           slowFrames++;
           if (slowFrames >= 8) {
-            setRenderWidth(320);
+            lowResMode = true;
+            applyAspectMode(widescreen);
             if (sprCanvas && sprFb32) {
               hwSpriteActive = true;
               engine.setHardwareSpriteMode(true);
@@ -9646,11 +9933,13 @@
           sprLastY = sp.y;
           sprCanvas.style.top = ((sp.y * 100) / 256) + '%';
         }
-        var sw = stage ? stage.clientWidth : 640;
+        var sw = stage ? stage.clientWidth : (widescreen ? CANVAS_WIDE_W : CANVAS_W);
         if (sp.hx !== sprLastHx || sw !== sprLastStageW) {
           sprLastHx = sp.hx;
           sprLastStageW = sw;
-          var tx = ((sp.hx * sw) / 640).toFixed(2) + 'px';
+          var baseW = widescreen ? CANVAS_WIDE_W : CANVAS_W;
+          var padHires = widescreen ? ((CANVAS_WIDE_W - CANVAS_W) >> 1) : 0;
+          var tx = (((sp.hx + padHires) * sw) / baseW).toFixed(2) + 'px';
           var tf = 'translate3d(' + tx + ',0,0)';
           sprCanvas.style.webkitTransform = tf;
           sprCanvas.style.transform = tf;
@@ -9712,6 +10001,7 @@
       nextBtn.addEventListener('click', function () { stepStage(1); });
       pauseBtn.addEventListener('click', togglePause);
       muteBtn.addEventListener('click', function () { audio.setMuted(!audio.muted); updateHud(); });
+      if (aspectBtn) aspectBtn.addEventListener('click', toggleWidescreen);
       fsBtn.addEventListener('click', toggleFullscreen);
 
       window.addEventListener('keydown', function (ev) {
@@ -9731,6 +10021,8 @@
           toggleHud();
         } else if (code === 'KeyF' || kc === 70) {
           toggleFullscreen();
+        } else if (code === 'KeyW' || kc === 87) {
+          toggleWidescreen();
         } else if (code === 'KeyM' || kc === 77) {
           audio.setMuted(!audio.muted);
           updateHud();
