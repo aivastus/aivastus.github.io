@@ -1559,6 +1559,10 @@
       }
 
       this.wordLetters = [];
+      this._sampleW = 0;
+      this._sampleByte = null;
+      this._sampleShift = null;
+      this._sampleSx = null;
       this._initCreditsScatter();
       this.reset();
     }
@@ -1830,15 +1834,38 @@
       var hasText = this.textDirtyMinY <= this.textDirtyMaxY;
       var txtMinY = this.textDirtyMinY;
       var txtMaxY = this.textDirtyMaxY;
-      var lineRgb = this.lineRgb;
-      var stepFp = ((SRC_W << 16) / (dstW || 1)) >>> 0;
       var cachedSy = -1;
+
+      // Precompute exact fixed-point horizontal sampling LUT per output width:
+      // unpacks ONLY the `dstW` sampled bitplane pixels (320 instead of 704 on iPad 2!)
+      // directly into `outFb` with zero intermediate `lineRgb` buffer.
+      if (this._sampleW !== dstW) {
+        this._sampleW = dstW;
+        var bArr = new Int16Array(dstW);
+        var sArr = new Uint8Array(dstW);
+        var xArr = new Int16Array(dstW);
+        var stepFp = ((SRC_W << 16) / (dstW || 1)) >>> 0;
+        var sxFp = 0;
+        for (var dx = 0; dx < dstW; dx++) {
+          var sx = sxFp >>> 16;
+          bArr[dx] = sx >>> 3;
+          sArr[dx] = 7 - (sx & 7);
+          xArr[dx] = sx;
+          sxFp = (sxFp + stepFp) >>> 0;
+        }
+        this._sampleByte = bArr;
+        this._sampleShift = sArr;
+        this._sampleSx = xArr;
+      }
+      var sampleByte = this._sampleByte;
+      var sampleShift = this._sampleShift;
+      var sampleSx = this._sampleSx;
 
       for (var dy = 0; dy < dstH; dy++) {
         var sy = ((dy * SRC_H) / dstH) | 0;
         var dstBase = (yOffset + dy) * width;
 
-        // Skip re-decoding the same 704px bitplane scanline when vertical scaling repeats `sy`!
+        // Skip re-decoding the same bitplane scanline when vertical scaling repeats `sy`!
         if (sy === cachedSy) {
           outFb.set(outFb.subarray(dstBase - width, dstBase), dstBase);
           continue;
@@ -1846,48 +1873,34 @@
         cachedSy = sy;
 
         var half0Row = sy * INTERLEAVED_STRIDE;
+        var half0P1 = half0Row + ROW_BYTES;
         var half1Row = HALF_BUF_BYTES + half0Row;
+        var half1P3 = half1Row + ROW_BYTES;
         var rowHasText = hasText && sy >= txtMinY && sy <= txtMaxY;
-        var txtBase = sy * SRC_W;
 
-        var x = 0;
         if (rowHasText) {
-          for (var bx = 0; bx < ROW_BYTES; bx++) {
-            var p0 = front[half0Row + bx];
-            var p1 = front[half0Row + ROW_BYTES + bx];
-            var p2 = front[half1Row + bx];
-            var p3 = front[half1Row + ROW_BYTES + bx];
-            for (var shift = 7; shift >= 0; shift--) {
-              var bgIdx =
-                ((p0 >>> shift) & 1) |
-                (((p1 >>> shift) & 1) << 1) |
-                (((p2 >>> shift) & 1) << 2) |
-                (((p3 >>> shift) & 1) << 3);
-              lineRgb[x] = pal[(overlay[txtBase + x] << 4) | bgIdx];
-              x++;
-            }
+          var txtBase = sy * SRC_W;
+          for (var dx = 0; dx < dstW; dx++) {
+            var bx = sampleByte[dx];
+            var sh = sampleShift[dx];
+            var bgIdx =
+              ((front[half0Row + bx] >>> sh) & 1) |
+              (((front[half0P1 + bx] >>> sh) & 1) << 1) |
+              (((front[half1Row + bx] >>> sh) & 1) << 2) |
+              (((front[half1P3 + bx] >>> sh) & 1) << 3);
+            outFb[dstBase + dx] = pal[(overlay[txtBase + sampleSx[dx]] << 4) | bgIdx];
           }
         } else {
-          for (var bx = 0; bx < ROW_BYTES; bx++) {
-            var p0 = front[half0Row + bx];
-            var p1 = front[half0Row + ROW_BYTES + bx];
-            var p2 = front[half1Row + bx];
-            var p3 = front[half1Row + ROW_BYTES + bx];
-            for (var shift = 7; shift >= 0; shift--) {
-              var bgIdx =
-                ((p0 >>> shift) & 1) |
-                (((p1 >>> shift) & 1) << 1) |
-                (((p2 >>> shift) & 1) << 2) |
-                (((p3 >>> shift) & 1) << 3);
-              lineRgb[x++] = pal[bgIdx];
-            }
+          for (var dx = 0; dx < dstW; dx++) {
+            var bx = sampleByte[dx];
+            var sh = sampleShift[dx];
+            var bgIdx =
+              ((front[half0Row + bx] >>> sh) & 1) |
+              (((front[half0P1 + bx] >>> sh) & 1) << 1) |
+              (((front[half1Row + bx] >>> sh) & 1) << 2) |
+              (((front[half1P3 + bx] >>> sh) & 1) << 3);
+            outFb[dstBase + dx] = pal[bgIdx];
           }
-        }
-
-        var sxFp = 0;
-        for (var dx = 0; dx < dstW; dx++) {
-          outFb[dstBase + dx] = lineRgb[sxFp >>> 16];
-          sxFp = (sxFp + stepFp) >>> 0;
         }
       }
     };
@@ -2204,7 +2217,8 @@
       var camMx = (originX >>> 16) & 511;
       var camMy = (originY >>> 16) & 511;
       var camH = this.voxelMap[(camMy << 9) | camMx] & 0xFF;
-      var elev = Math.min(ELEV_LEVELS - 1, camH >>> 1);
+      var elevRaw = camH >> 1;
+      var elev = elevRaw > ELEV_LEVELS - 1 ? ELEV_LEVELS - 1 : elevRaw;
       var projBase = elev * DEPTH_STEPS * HEIGHT_LEVELS;
 
       var vmap = this.voxelMap;
@@ -3666,6 +3680,11 @@
   /** @param {Record<string, Uint8Array>} assets */
   function Part07Beams(assets) {
       this.bgPixels = assets['part04_bg.bin'];
+      // Pre-remap 2-bit backdrop once into shifted palette high bits (`bg << 4`)
+      this.bgShifted = new Uint8Array(SRC_W * SRC_H);
+      for (var i = 0; i < SRC_W * SRC_H; i++) {
+        this.bgShifted[i] = BG_REMAP[this.bgPixels[i] & 3] << 4;
+      }
 
       var palBytes = assets['part07_palette.bin'];
       this.targetPalRgb = new Uint32Array(64);
@@ -3895,30 +3914,49 @@
       }
 
       // 3. Compose exact 6-bitplane AGA palette index per pixel
-      var bgPx = this.bgPixels;
+      // Precompute exact integer sphere chord `[sx0, sx1]` per row instead of testing
+      // `dx*dx + dy2 <= sphR2` 81,920 times, and write directly into `outFb` at 320×256!
+      var bgShifted = this.bgShifted;
       var beamCnt = this.beamCount;
       var pal64 = this.livePal64;
-      var canvas = this.canvas;
+      var direct320 = width === SRC_W && height === SRC_H;
+      var dstBuf = direct320 ? outFb : this.canvas;
 
       for (var y = 0; y < SRC_H; y++) {
         var dy = y - cyB;
-        var dy2 = dy * dy;
+        var rem = sphR2 - dy * dy;
         var rowBase = y * SRC_W;
-        for (var x = 0; x < SRC_W; x++) {
-          var dx = x - cxB;
-          var inSphere = (dx * dx + dy2 <= sphR2) ? 1 : 0;
-          var bg = BG_REMAP[bgPx[rowBase + x] & 3];
-          var bc = beamCnt[rowBase + x];
-          var beams = bc < 3 ? bc : 3;
-          var portal = portalMask[rowBase + x];
-          canvas[rowBase + x] = pal64[(bg << 4) | (inSphere << 3) | (beams << 1) | portal];
+
+        if (rem < 0) {
+          for (var x = 0; x < SRC_W; x++) {
+            var idx = rowBase + x;
+            var bc = beamCnt[idx];
+            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+          }
+        } else {
+          var half = Math.floor(Math.sqrt(rem));
+          var sx0 = cxB - half > 0 ? cxB - half : 0;
+          var sx1 = cxB + half < SRC_W - 1 ? cxB + half : SRC_W - 1;
+          for (var x = 0; x < sx0; x++) {
+            var idx = rowBase + x;
+            var bc = beamCnt[idx];
+            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+          }
+          for (var x = sx0; x <= sx1; x++) {
+            var idx = rowBase + x;
+            var bc = beamCnt[idx];
+            dstBuf[idx] = pal64[bgShifted[idx] | 8 | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+          }
+          for (var x = sx1 + 1; x < SRC_W; x++) {
+            var idx = rowBase + x;
+            var bc = beamCnt[idx];
+            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+          }
         }
       }
 
-      if (width === SRC_W && height === SRC_H) {
-        outFb.set(canvas);
-        return;
-      }
+      if (direct320) return;
+      var canvas = this.canvas;
       if (width === 640 && height === SRC_H) {
         for (var i = 0, d = 0; i < SRC_W * SRC_H; i++, d += 2) {
           var px = canvas[i];
@@ -5322,6 +5360,23 @@
       this.rigOps = new Uint32Array(14);
       this.splineFrames = new Uint16Array(14);
 
+      // Pre-allocated flat scratch arrays for `renderRoomMesh()` — avoids per-call
+      // TypedArray / object allocations & works around an iOS 7.1.2 JSC ARMv7 DFG
+      // JIT miscompilation triggered on Scene 3 after ~1,000 Gouraud triangle calls.
+      this.rmSx = new Int32Array(MAX_ROOM_VERTS);
+      this.rmSy = new Int32Array(MAX_ROOM_VERTS);
+      this.rmRx = new Int32Array(MAX_ROOM_VERTS);
+      this.rmRy = new Int32Array(MAX_ROOM_VERTS);
+      this.rmRz = new Int32Array(MAX_ROOM_VERTS);
+      this.rmQ0 = new Uint16Array(MAX_ROOM_QUADS);
+      this.rmQ1 = new Uint16Array(MAX_ROOM_QUADS);
+      this.rmQ2 = new Uint16Array(MAX_ROOM_QUADS);
+      this.rmQ3 = new Uint16Array(MAX_ROOM_QUADS);
+      this.rmQz = new Int32Array(MAX_ROOM_QUADS);
+      this.rmQChk = new Uint8Array(MAX_ROOM_QUADS);
+      this.rmOrder = new Uint16Array(MAX_ROOM_QUADS);
+      this.rmVc = new Int32Array(4);
+
       // Scratch buffers for sphere Phong palette banks (8 × 32) & 2-VBL surface cache
       this.banks = new Uint32Array(8 * 32);
       this.bgLive = new Uint32Array(4);
@@ -5398,35 +5453,47 @@
 
       // Render static Gouraud checkerboard 3D room/staircase backdrop once for this scene
       this.roomBg.fill(this.pal11a[0]);
-      this.renderRoomMesh(sc.meshAV, sc.meshAF, sc.focal, sc.dxOff, sc.dyOff, sc.extraDx, sc.extraDy, sc.extraDz);
+      this.renderRoomMesh(sc, false);
       if (sc.meshBV >= 0 && sc.meshBF >= 0) {
-        this.renderRoomMesh(sc.meshBV, sc.meshBF, sc.focal, sc.dxOff, sc.dyOff, 0, 0, 0);
+        this.renderRoomMesh(sc, true);
       }
       this.canvas.set(this.roomBg);
     };
 
 
-  Part11Morph.prototype.renderRoomMesh = function (voff, foff, focal, dxOff, dyOff, tx, ty, tz) {
+  Part11Morph.prototype.renderRoomMesh = function (sc, isMeshB) {
       var data = this.data11a;
-      var nv = Math.min(MAX_ROOM_VERTS, readU32BE(data, voff) + 1);
-      var nfRaw = readU32BE(data, foff) + 1;
-      var nq = Math.min(MAX_ROOM_QUADS, nfRaw >>> 1);
+      var voff = isMeshB ? sc.meshBV : sc.meshAV;
+      var foff = isMeshB ? sc.meshBF : sc.meshAF;
+      var focal = sc.focal;
+      var tx = isMeshB ? 0 : sc.extraDx;
+      var ty = isMeshB ? 0 : sc.extraDy;
+      var tz = isMeshB ? 0 : sc.extraDz;
 
-      var sx = new Int32Array(nv);
-      var sy = new Int32Array(nv);
-      var rxArr = new Int32Array(nv);
-      var ryArr = new Int32Array(nv);
-      var rzArr = new Int32Array(nv);
+      // Avoid `Math.min(const, (readU32BE(...) + 1) >>> 1)` which triggers an
+      // iOS 7.1.2 JavaScriptCore ARMv7 DFG JIT miscompilation (`nq` -> 0 after call #4!).
+      var nvRaw = (readU32BE(data, voff) | 0) + 1;
+      var nv = nvRaw > MAX_ROOM_VERTS ? MAX_ROOM_VERTS : nvRaw;
+      var nfRaw = (readU32BE(data, foff) | 0) + 1;
+      var nqRaw = nfRaw >> 1;
+      var nq = nqRaw > MAX_ROOM_QUADS ? MAX_ROOM_QUADS : nqRaw;
+
+      var sx = this.rmSx;
+      var sy = this.rmSy;
+      var rxArr = this.rmRx;
+      var ryArr = this.rmRy;
+      var rzArr = this.rmRz;
 
       var m = this.camMat;
       // Exact `10c_part` center: `0x05ae` `176` + `DDFSTRT=$30` (-16) + `BPLCON1=$55` (+5) = `165`.
-      var cxScr = 165 + dxOff;
-      var cyScr = 128 + dyOff;
+      var cxScr = 165 + sc.dxOff;
+      var cyScr = 128 + sc.dyOff;
 
       for (var i = 0; i < nv; i++) {
-        var x0 = ((readI16BE(data, voff + 4 + i * 6) * 0x164) >> 8) + tx;
-        var y0 = ((readI16BE(data, voff + 4 + i * 6 + 2) * 0x164) >> 8) + 0x46 + ty;
-        var z0 = ((readI16BE(data, voff + 4 + i * 6 + 4) * 0x164) >> 8) + tz;
+        var offV = voff + 4 + i * 6;
+        var x0 = ((readI16BE(data, offV) * 0x164) >> 8) + tx;
+        var y0 = ((readI16BE(data, offV + 2) * 0x164) >> 8) + 0x46 + ty;
+        var z0 = ((readI16BE(data, offV + 4) * 0x164) >> 8) + tz;
 
         var xr = (x0 * m[0] + y0 * m[1] + z0 * m[2]) >> 8;
         var yr = (x0 * m[3] + y0 * m[4] + z0 * m[5]) >> 8;
@@ -5441,48 +5508,62 @@
         sy[i] = cyScr + divTrunc(yr * focal, denom);
       }
 
-      var quads = new Array(nq);
+      var q0Arr = this.rmQ0;
+      var q1Arr = this.rmQ1;
+      var q2Arr = this.rmQ2;
+      var q3Arr = this.rmQ3;
+      var qzArr = this.rmQz;
+      var qChk = this.rmQChk;
+      var order = this.rmOrder;
       for (var qi = 0; qi < nq; qi++) {
-        var q0 = readU16BE(data, foff + 4 + qi * 8);
-        var q1 = readU16BE(data, foff + 4 + qi * 8 + 2);
-        var q2 = readU16BE(data, foff + 4 + qi * 8 + 4);
-        var q3 = readU16BE(data, foff + 4 + qi * 8 + 6);
-        var avgZ = (rzArr[q0] + rzArr[q1] + rzArr[q2] + rzArr[q3]) >> 2;
-        quads[qi] = { q0: q0, q1: q1, q2: q2, q3: q3, z: avgZ, checker: (qi & 1) !== 0 ? 4 : 0 };
+        var offF = foff + 4 + qi * 8;
+        var q0 = readU16BE(data, offF);
+        var q1 = readU16BE(data, offF + 2);
+        var q2 = readU16BE(data, offF + 4);
+        var q3 = readU16BE(data, offF + 6);
+        q0Arr[qi] = q0;
+        q1Arr[qi] = q1;
+        q2Arr[qi] = q2;
+        q3Arr[qi] = q3;
+        qzArr[qi] = (rzArr[q0] + rzArr[q1] + rzArr[q2] + rzArr[q3]) >> 2;
+        qChk[qi] = (qi & 1) !== 0 ? 4 : 0;
+        order[qi] = qi;
       }
 
-      // Painter's insertion sort back-to-front (largest Z first)
+      // Painter's insertion sort back-to-front (largest Z first, zero object allocations)
       for (var i = 1; i < nq; i++) {
-        var key = quads[i];
+        var ki = order[i];
+        var kz = qzArr[ki];
         var j = i;
-        while (j > 0 && quads[j - 1].z < key.z) {
-          quads[j] = quads[j - 1];
+        while (j > 0 && qzArr[order[j - 1]] < kz) {
+          order[j] = order[j - 1];
           j--;
         }
-        quads[j] = key;
+        order[j] = ki;
       }
 
-      var vc = new Int32Array(4);
-      for (var qi = 0; qi < nq; qi++) {
-        var q = quads[qi];
-        var v0 = q.q0, v1 = q.q1, v2 = q.q2, v3 = q.q3;
+      var vc = this.rmVc;
+      for (var oi = 0; oi < nq; oi++) {
+        var qi = order[oi];
+        var v0 = q0Arr[qi], v1 = q1Arr[qi], v2 = q2Arr[qi], v3 = q3Arr[qi];
         var dx1 = rxArr[v1] - rxArr[v0];
         var dy1 = ryArr[v1] - ryArr[v0];
         var dx2 = rxArr[v3] - rxArr[v0];
         var dy2 = ryArr[v3] - ryArr[v0];
         var areaAbs = Math.abs(dx1 * dy2 - dy1 * dx2);
-        var baseShade = divTrunc(areaAbs * 15, 4450) + 12 + q.checker;
+        var baseShade = divTrunc(areaAbs * 15, 4450) + 12 + qChk[qi];
 
-        var idxArr = [v0, v1, v2, v3];
-        for (var k = 0; k < 4; k++) {
-          var vi = idxArr[k];
-          var r2 = (rxArr[vi] * rxArr[vi] + ryArr[vi] * ryArr[vi] + rzArr[vi] * rzArr[vi]) >> 14;
-          var vig = Math.max(0, 32 - r2);
-          vc[k] = clamp((baseShade * vig) >> 5, 1, 31);
-        }
+        var r2 = (rxArr[v0] * rxArr[v0] + ryArr[v0] * ryArr[v0] + rzArr[v0] * rzArr[v0]) >> 14;
+        vc[0] = clamp((baseShade * (r2 < 32 ? 32 - r2 : 0)) >> 5, 1, 31);
+        r2 = (rxArr[v1] * rxArr[v1] + ryArr[v1] * ryArr[v1] + rzArr[v1] * rzArr[v1]) >> 14;
+        vc[1] = clamp((baseShade * (r2 < 32 ? 32 - r2 : 0)) >> 5, 1, 31);
+        r2 = (rxArr[v2] * rxArr[v2] + ryArr[v2] * ryArr[v2] + rzArr[v2] * rzArr[v2]) >> 14;
+        vc[2] = clamp((baseShade * (r2 < 32 ? 32 - r2 : 0)) >> 5, 1, 31);
+        r2 = (rxArr[v3] * rxArr[v3] + ryArr[v3] * ryArr[v3] + rzArr[v3] * rzArr[v3]) >> 14;
+        vc[3] = clamp((baseShade * (r2 < 32 ? 32 - r2 : 0)) >> 5, 1, 31);
 
-        this.drawGouraudTri(this.roomBg, sx[v0], sy[v0], vc[0], sx[v1], sy[v1], vc[1], sx[v2], sy[v2], vc[2]);
-        this.drawGouraudTri(this.roomBg, sx[v0], sy[v0], vc[0], sx[v2], sy[v2], vc[2], sx[v3], sy[v3], vc[3]);
+        this.drawRoomTri(v0, vc[0], v1, vc[1], v2, vc[2]);
+        this.drawRoomTri(v0, vc[0], v2, vc[2], v3, vc[3]);
       }
     };
 
@@ -5816,6 +5897,59 @@
       } else {
         this.renderTexturedSphere();
         this.sphereVbl++;
+      }
+    };
+
+
+  Part11Morph.prototype.drawRoomTri = function (i0, c0, i1, c1, i2, c2) {
+      var sx = this.rmSx;
+      var sy = this.rmSy;
+      var x0 = sx[i0], y0 = sy[i0];
+      var x1 = sx[i1], y1 = sy[i1];
+      var x2 = sx[i2], y2 = sy[i2];
+      var t;
+      if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = c0; c0 = c1; c1 = t; }
+      if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; t = c1; c1 = c2; c2 = t; }
+      if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = c0; c0 = c1; c1 = t; }
+      if (y0 === y2) return;
+
+      var dst = this.roomBg;
+      var yStart = y0 > 0 ? y0 : 0;
+      var yEnd = y2 < SRC_H - 1 ? y2 : SRC_H - 1;
+      var dy02 = y2 - y0;
+      var dy01 = y1 - y0;
+      var dy12 = y2 - y1;
+      var pal = this.pal11a;
+
+      for (var y = yStart; y <= yEnd; y++) {
+        var xa = x0 + divTrunc((x2 - x0) * (y - y0), dy02);
+        var ca = c0 + divTrunc((c2 - c0) * (y - y0), dy02);
+
+        var xb, cb;
+        if (y < y1 && dy01 > 0) {
+          xb = x0 + divTrunc((x1 - x0) * (y - y0), dy01);
+          cb = c0 + divTrunc((c1 - c0) * (y - y0), dy01);
+        } else if (dy12 > 0) {
+          xb = x1 + divTrunc((x2 - x1) * (y - y1), dy12);
+          cb = c1 + divTrunc((c2 - c1) * (y - y1), dy12);
+        } else {
+          xb = x1;
+          cb = c1;
+        }
+
+        var lx = xa, rx = xb, lc = ca, rc = cb;
+        if (lx > rx) { t = lx; lx = rx; rx = t; t = lc; lc = rc; rc = t; }
+        if (rx < 0 || lx >= SRC_W) continue;
+
+        var span = rx - lx > 1 ? rx - lx : 1;
+        var cx0 = lx > 0 ? lx : 0;
+        var cx1 = rx < SRC_W - 1 ? rx : SRC_W - 1;
+        var rowBase = y * SRC_W;
+
+        for (var x = cx0; x <= cx1; x++) {
+          var ci = clamp(lc + divTrunc((rc - lc) * (x - lx), span), 1, 31);
+          dst[rowBase + x] = pal[ci];
+        }
       }
     };
 
@@ -6516,8 +6650,11 @@
       var rowAbgr = this.rowAbgr;
       var cachedPhysRow = GRID_H;
 
+      var is320 = width === 320 && height === 256;
+      var is640 = width === 640 && height === 256;
+
       for (var dy = 0; dy < height; dy++) {
-        var sy = ((dy * 256) / height) | 0;
+        var sy = (is320 || is640) ? dy : (((dy * 256) / height) | 0);
         var physRow = rowOrder[Math.min(GRID_H - 1, ((sy + 1) / 3) | 0)];
         if (physRow !== cachedPhysRow) {
           cachedPhysRow = physRow;
@@ -6529,6 +6666,46 @@
 
         var inSprY = hasSpr && sy >= 14 && sy < 46;
         var dstBase = dy * width;
+
+        if (is320) {
+          outFb.set(rowAbgr, dstBase);
+          if (inSprY) {
+            var sprRowOff = (sy - 14) * 128;
+            var dx0 = sprX > 0 ? ((sprX + 1) >> 1) : 0;
+            var dx1 = (sprX + 127) >> 1;
+            if (dx1 > 319) dx1 = 319;
+            for (var dx = dx0; dx <= dx1; dx++) {
+              var lx = (dx << 1) - sprX;
+              if (lx >= 0 && lx < 128) {
+                var sv = sprRaw[sprRowOff + lx];
+                if (sv !== 0) {
+                  outFb[dstBase + dx] = sv === 1 ? SPR_COL1 : (sv === 2 ? SPR_COL2 : BLACK_ABGR);
+                }
+              }
+            }
+          }
+          continue;
+        }
+
+        if (is640) {
+          for (var sx = 0, d = dstBase; sx < 320; sx++, d += 2) {
+            var c = rowAbgr[sx];
+            outFb[d] = c;
+            outFb[d + 1] = c;
+          }
+          if (inSprY) {
+            var sprRowOff = (sy - 14) * 128;
+            var x0 = sprX > 0 ? sprX : 0;
+            var x1 = sprX + 128 < 640 ? sprX + 128 : 640;
+            for (var hx = x0; hx < x1; hx++) {
+              var sv = sprRaw[sprRowOff + (hx - sprX)];
+              if (sv !== 0) {
+                outFb[dstBase + hx] = sv === 1 ? SPR_COL1 : (sv === 2 ? SPR_COL2 : BLACK_ABGR);
+              }
+            }
+          }
+          continue;
+        }
 
         if (!inSprY) {
           for (var dx = 0; dx < width; dx++) {
@@ -6769,9 +6946,12 @@
       this.mask = new Uint8Array(FRAME_W * FRAME_H);
       this.fb96 = new Uint8Array(FRAME_W * FRAME_H);
       this.colVal = new Uint8Array(FRAME_W);
+      this.row95Abgr320 = new Uint32Array(320);
+      this.row95Abgr640 = new Uint32Array(640);
       this.nodesScratch = new Int32Array(MAX_PTS);
       this.sxScratch = new Int32Array(MAX_PTS);
       this.syScratch = new Int32Array(MAX_PTS);
+      this.dirty = true;
 
       this.reset();
     }
@@ -6793,6 +6973,7 @@
       this.finished = false;
       this.mask.fill(0);
       this.fb96.fill(0);
+      this.dirty = false;
     };
 
 
@@ -6898,11 +7079,19 @@
         slotIdx = (slotIdx + 1) & (MAX_SLOTS - 1);
       }
 
+      // Mark raster dirty so `render()` builds `mask` & `fb96` ONCE per drawn frame
+      // instead of repeating 33,792-pixel extrusion on every catch-up VBL!
+      this.dirty = true;
+    };
+
+
+  Part13Scroller.prototype._rebuildFrame = function () {
+      this.dirty = false;
       // 3. Project & XOR-fill all active 3D contours onto 352×96 bitplane 5
       this.mask.fill(0);
       var sx = this.sxScratch;
       var sy = this.syScratch;
-      slotIdx = this.head;
+      var slotIdx = this.head;
       while (slotIdx !== this.tail) {
         var slot = this.slots[slotIdx];
         for (var ci = 0; ci < slot.numContours; ci++) {
@@ -6951,9 +7140,54 @@
 
 
   Part13Scroller.prototype.render = function (outFb, width, height) {
+      if (this.dirty) this._rebuildFrame();
       var pal = this.pal;
       var fb96 = this.fb96;
       var lastRow = (FRAME_H - 1) * FRAME_W;
+
+      if (width === 320 && height === 256) {
+        outFb.fill(BLACK_ABGR, 0, 96 * 320);
+        for (var sy = 0; sy < 96; sy++) {
+          var rowOff = sy * FRAME_W + 16;
+          var dstBase = (sy + 96) * 320;
+          for (var dx = 0; dx < 320; dx++) {
+            outFb[dstBase + dx] = pal[fb96[rowOff + dx]];
+          }
+        }
+        var r95 = this.row95Abgr320;
+        var lastOff = lastRow + 16;
+        for (var dx = 0; dx < 320; dx++) {
+          r95[dx] = pal[fb96[lastOff + dx] & 0x0F];
+        }
+        for (var sy = 192; sy < 256; sy++) {
+          outFb.set(r95, sy * 320);
+        }
+        return;
+      }
+
+      if (width === 640 && height === 256) {
+        outFb.fill(BLACK_ABGR, 0, 96 * 640);
+        for (var sy = 0; sy < 96; sy++) {
+          var rowOff = sy * FRAME_W + 16;
+          var dstBase = (sy + 96) * 640;
+          for (var sx = 0, d = dstBase; sx < 320; sx++, d += 2) {
+            var c = pal[fb96[rowOff + sx]];
+            outFb[d] = c;
+            outFb[d + 1] = c;
+          }
+        }
+        var r95 = this.row95Abgr640;
+        var lastOff = lastRow + 16;
+        for (var sx = 0, d = 0; sx < 320; sx++, d += 2) {
+          var c = pal[fb96[lastOff + sx] & 0x0F];
+          r95[d] = c;
+          r95[d + 1] = c;
+        }
+        for (var sy = 192; sy < 256; sy++) {
+          outFb.set(r95, sy * 640);
+        }
+        return;
+      }
 
       for (var dy = 0; dy < height; dy++) {
         var sy = ((dy * 256) / height) | 0;
@@ -7299,6 +7533,10 @@
       // 2. Rasterize static inverted Andromeda triangle BEFORE `+1` nudge on v3, v4
       this.triMask = new Uint8Array(SRC_W * SRC_H);
       fillPolyXor(this.triMask, this.triX, this.triY, 8, 1);
+      this.triMaskShifted = new Uint8Array(SRC_W * SRC_H);
+      for (var i = 0; i < SRC_W * SRC_H; i++) {
+        this.triMaskShifted[i] = this.triMask[i] << 4;
+      }
 
       this.triX[3] += 1;
       this.triX[4] += 1;
@@ -7308,6 +7546,17 @@
       this.drawTextLine('nexus 7', 80);
       this.drawTextLine('andromeda', 128);
       this.drawTextLine('in mcmxciv', 152);
+      // Track which scanlines actually contain text so `render()` skips textLayer on 211/256 rows!
+      this.textRowNonEmpty = new Uint8Array(SRC_H);
+      for (var sy = 0; sy < SRC_H; sy++) {
+        var hOff = sy * HIRES_W;
+        for (var hx = 0; hx < HIRES_W; hx++) {
+          if (this.textLayer[hOff + hx] !== 0) {
+            this.textRowNonEmpty[sy] = 1;
+            break;
+          }
+        }
+      }
 
       this.beamLayer = new Uint8Array(SRC_W * SRC_H);
       this.flyCanvas = new Uint32Array(SRC_W * SRC_H);
@@ -7323,6 +7572,15 @@
       this.flyFy = new Int32Array(8);
       this.flyVisIdx = new Uint8Array(9);
       this.flyVisZ = new Int32Array(9);
+      this.flyVisCount = 0;
+      this.flyDirty = false;
+
+      // Deferred beam quad list (stepVbl updates PRNG/state; render rasterizes ONCE!)
+      this.abCount = 0;
+      this.abQx = new Int32Array(15 * 4);
+      this.abQy = new Int32Array(15 * 4);
+      this.abBit = new Uint8Array(15);
+      this.beamDirty = false;
 
       this.prng = new Uint16Array(initPrng);
       this.reset();
@@ -7377,6 +7635,8 @@
         this.beams.push({ life: 0, planeBit: 1, edge: 0, t0: 0, age: 0 });
       }
       this.beamLayer.fill(0);
+      this.abCount = 0;
+      this.beamDirty = false;
       this.resetFly();
     };
 
@@ -7389,6 +7649,8 @@
       this.flyPal.fill(BLACK_ABGR);
       for (var i = 1; i < 8; i++) this.flyPal[i] = this.flyRamp[20];
       this.flyCanvas.fill(BLACK_ABGR);
+      this.flyVisCount = 0;
+      this.flyDirty = false;
     };
 
 
@@ -7475,18 +7737,9 @@
         visZ[j] = kz;
       }
 
-      this.flyCanvas.fill(BLACK_ABGR);
-      var fx = this.flyFx;
-      var fy = this.flyFy;
-      for (var i = 0; i < visCount; i++) {
-        var face = FLY_FACES[visIdx[i]];
-        var n = face.verts.length;
-        for (var k = 0; k < n; k++) {
-          fx[k] = px[face.verts[k]];
-          fy[k] = py[face.verts[k]];
-        }
-        fillPolyColor(this.flyCanvas, fx, fy, n, this.flyPal[face.col]);
-      }
+      // Defer 320×256 polygon rasterization to `renderFly()` so catch-up VBLs cost <0.02 ms!
+      this.flyVisCount = visCount;
+      this.flyDirty = true;
 
       if (this.flyZ < 0x0C80) {
         this.flyA0 += 5;
@@ -7498,6 +7751,28 @@
 
 
   Part14End.prototype.renderFly = function (outFb, width, height) {
+      if (this.flyDirty) {
+        this.flyDirty = false;
+        var direct320 = width === SRC_W && height === SRC_H;
+        var dstBuf = direct320 ? outFb : this.flyCanvas;
+        dstBuf.fill(BLACK_ABGR);
+        var px = this.flyPx;
+        var py = this.flyPy;
+        var fx = this.flyFx;
+        var fy = this.flyFy;
+        var visIdx = this.flyVisIdx;
+        var visCount = this.flyVisCount;
+        for (var i = 0; i < visCount; i++) {
+          var face = FLY_FACES[visIdx[i]];
+          var n = face.verts.length;
+          for (var k = 0; k < n; k++) {
+            fx[k] = px[face.verts[k]];
+            fy[k] = py[face.verts[k]];
+          }
+          fillPolyColor(dstBuf, fx, fy, n, this.flyPal[face.col]);
+        }
+        if (direct320) return;
+      }
       var flyCanvas = this.flyCanvas;
       if (width === SRC_W && height === SRC_H) {
         outFb.set(flyCanvas);
@@ -7531,12 +7806,12 @@
       this.vbl++;
       this.starIdx = this.starIdx === 0 ? 7 : this.starIdx - 1;
 
-      this.beamLayer.fill(0);
-
       var ox = 160;
       var oy = 123;
-      var qx = this.qxScratch;
-      var qy = this.qyScratch;
+      var abQx = this.abQx;
+      var abQy = this.abQy;
+      var abBit = this.abBit;
+      var abCount = 0;
 
       for (var i = 0; i < this.beams.length; i++) {
         var b = this.beams[i];
@@ -7578,18 +7853,50 @@
           var pxLo = vx0 + ((dxE * tLo) >> 7);
           var pyLo = vy0 + ((dyE * tLo) >> 7);
 
-          qx[0] = pxLo; qx[1] = pxHi; qx[2] = ox + (pxHi - ox) * 32; qx[3] = ox + (pxLo - ox) * 32;
-          qy[0] = pyLo; qy[1] = pyHi; qy[2] = oy + (pyHi - oy) * 32; qy[3] = oy + (pyLo - oy) * 32;
-          fillPolyXor(this.beamLayer, qx, qy, 4, b.planeBit);
+          var qBase = abCount * 4;
+          abQx[qBase] = pxLo;
+          abQx[qBase + 1] = pxHi;
+          abQx[qBase + 2] = ox + (pxHi - ox) * 32;
+          abQx[qBase + 3] = ox + (pxLo - ox) * 32;
+          abQy[qBase] = pyLo;
+          abQy[qBase + 1] = pyHi;
+          abQy[qBase + 2] = oy + (pyHi - oy) * 32;
+          abQy[qBase + 3] = oy + (pyLo - oy) * 32;
+          abBit[abCount] = b.planeBit;
+          abCount++;
         }
 
         b.t0 += 2;
         b.age += 1;
       }
+
+      this.abCount = abCount;
+      this.beamDirty = true;
+    };
+
+
+  Part14End.prototype._rebuildBeamLayer = function () {
+      this.beamDirty = false;
+      var beamLayer = this.beamLayer;
+      beamLayer.fill(0);
+      var abQx = this.abQx;
+      var abQy = this.abQy;
+      var abBit = this.abBit;
+      var qx = this.qxScratch;
+      var qy = this.qyScratch;
+      var count = this.abCount;
+      for (var i = 0; i < count; i++) {
+        var qBase = i * 4;
+        qx[0] = abQx[qBase]; qx[1] = abQx[qBase + 1]; qx[2] = abQx[qBase + 2]; qx[3] = abQx[qBase + 3];
+        qy[0] = abQy[qBase]; qy[1] = abQy[qBase + 1]; qy[2] = abQy[qBase + 2]; qy[3] = abQy[qBase + 3];
+        fillPolyXor(beamLayer, qx, qy, 4, abBit[i]);
+      }
     };
 
 
   Part14End.prototype.render = function (outFb, width, height) {
+      if (this.beamDirty) this._rebuildBeamLayer();
+
       var fadeStep = this.vbl < FADE_STEPS.length ? FADE_STEPS[this.vbl] : 10;
 
       var pal32 = this.pal32Scratch;
@@ -7598,9 +7905,57 @@
       for (var i = 0; i < 4; i++) tpal4[i] = fadeFromWhiteAbgr(this.textPal[i], fadeStep);
 
       var bgStar = this.starburst[this.starIdx];
-      var triMask = this.triMask;
+      var triShifted = this.triMaskShifted;
       var beamLayer = this.beamLayer;
       var textLayer = this.textLayer;
+      var textRowNonEmpty = this.textRowNonEmpty;
+
+      if (width === SRC_W && height === SRC_H) {
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var rowOff = sy * SRC_W;
+          if (textRowNonEmpty[sy] === 0) {
+            for (var sx = 0; sx < SRC_W; sx++) {
+              var off = rowOff + sx;
+              outFb[off] = pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+            }
+          } else {
+            var hrowOff = sy * HIRES_W;
+            for (var sx = 0; sx < SRC_W; sx++) {
+              var tv = textLayer[hrowOff + (sx << 1)];
+              var off = rowOff + sx;
+              outFb[off] = tv !== 0
+                ? tpal4[tv & 3]
+                : pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+            }
+          }
+        }
+        return;
+      }
+
+      if (width === HIRES_W && height === SRC_H) {
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var rowOff = sy * SRC_W;
+          var dstBase = sy * HIRES_W;
+          if (textRowNonEmpty[sy] === 0) {
+            for (var sx = 0, d = dstBase; sx < SRC_W; sx++, d += 2) {
+              var off = rowOff + sx;
+              var c = pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+              outFb[d] = c;
+              outFb[d + 1] = c;
+            }
+          } else {
+            for (var sx = 0, d = dstBase; sx < SRC_W; sx++, d += 2) {
+              var off = rowOff + sx;
+              var c = pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+              var tv0 = textLayer[d];
+              var tv1 = textLayer[d + 1];
+              outFb[d] = tv0 !== 0 ? tpal4[tv0 & 3] : c;
+              outFb[d + 1] = tv1 !== 0 ? tpal4[tv1 & 3] : c;
+            }
+          }
+        }
+        return;
+      }
 
       for (var dy = 0; dy < height; dy++) {
         var sy = ((dy * SRC_H) / height) | 0;
@@ -7617,7 +7972,7 @@
           }
           var sx = ((dx * SRC_W) / width) | 0;
           var off = rowOff + sx;
-          var colIdx = (triMask[off] << 4) | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1);
+          var colIdx = triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1);
           outFb[dstBase + dx] = pal32[colIdx];
         }
       }
