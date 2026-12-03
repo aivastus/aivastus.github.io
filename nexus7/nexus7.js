@@ -2772,6 +2772,44 @@
       var pixels = this.pixels;
       var pal = this.livePal;
       var bgCol = pal[0];
+
+      // Native 16:9 widescreen (`848×256` HIRES / `424×256` LoRes):
+      // Keeps Archmage's 320×256 artwork centered at exact PAL pixel aspect while
+      // filling the side wings with live Amiga `COLOR00` (`pal[0]`, so the white flash
+      // from Part 2 Voxel fills the entire 16:9 screen and cools smoothly to black!)
+      // and letting the `$07:33` horizontal shatter ribbons tear naturally into the wings.
+      if (height === SRC_H && (width === 848 || width === 424)) {
+        var hires = width === 848;
+        var padLo = 52; // (424 - 320) / 2 = 52 LoRes px (104 HIRES px)
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var rowOff = sy * SRC_W;
+          var dstBase = sy * width;
+          var shift = this.lineShift[sy];
+          var xStart = padLo + shift;
+          var xEnd = xStart + SRC_W;
+
+          if (hires) {
+            outFb.fill(bgCol, dstBase, dstBase + width);
+            var lo0 = xStart < 0 ? 0 : xStart;
+            var lo1 = xEnd > 424 ? 424 : xEnd;
+            for (var lx = lo0; lx < lo1; lx++) {
+              var c = pal[pixels[rowOff + (lx - xStart)]];
+              var dx = dstBase + (lx << 1);
+              outFb[dx] = c;
+              outFb[dx + 1] = c;
+            }
+          } else {
+            outFb.fill(bgCol, dstBase, dstBase + width);
+            var lo0 = xStart < 0 ? 0 : xStart;
+            var lo1 = xEnd > 424 ? 424 : xEnd;
+            for (var lx = lo0; lx < lo1; lx++) {
+              outFb[dstBase + lx] = pal[pixels[rowOff + (lx - xStart)]];
+            }
+          }
+        }
+        return;
+      }
+
       var lineRgb = this.lineRgb;
       var stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
 
@@ -8733,6 +8771,10 @@
   DemoEngine.prototype.render = function (outFb, width, height) {
       if (this.prevStage === ActiveStage.PART2_VOXEL) {
         this.part2.renderVoxel(outFb, width, height);
+        return;
+      }
+      if (this.prevStage === ActiveStage.PART3_TITLE) {
+        this.part3.render(outFb, width, height);
         return;
       }
       if (width === 640 || width === 320) {
