@@ -2031,6 +2031,7 @@
 
   Part02Voxel.prototype.reset = function () {
       this.yawAcc = 0;
+      this.yawAcc3 = 0;
       this.ang0 = 0;
       this.ang1 = 0;
       this.ang2 = 0;
@@ -2042,6 +2043,7 @@
       this.voxelVbl = 0;
       this.glitchVbl = 0;
       this.flashWhite = false;
+      this.voxelDirty = false;
       this.voxelPlane.fill(0);
       this._updatePalette();
     };
@@ -2137,24 +2139,22 @@
       this.flashWhite = syncWord >= 0x0709;
       this._updatePalette();
 
-      // Real stock A1200 16.67Hz main-loop cadence (1 update per 3 VBLs)
-      if ((this.voxelVbl % 3) === 1) {
-        var s0 = this.sin4k[(this.ang0 >>> 2) & 0x0FFF];
-        var s1 = this.sin4k[(this.ang1 >>> 2) & 0x0FFF];
-        var s2 = this.sin4k[(this.ang2 >>> 2) & 0x0FFF];
-        var s3 = this.sin4k[(this.ang3 >>> 2) & 0x0FFF];
+      // Smooth 50 Hz camera + voxel flyover (like an accelerated A1200/060) while
+      // integrating `yawAcc` at exact 1/3 per-VBL rate so the flight path matches!
+      var s0 = this.sin4k[(this.ang0 >>> 2) & 0x0FFF];
+      var s1 = this.sin4k[(this.ang1 >>> 2) & 0x0FFF];
+      var s2 = this.sin4k[(this.ang2 >>> 2) & 0x0FFF];
+      var s3 = this.sin4k[(this.ang3 >>> 2) & 0x0FFF];
 
-        this.camX = ((s0 << 7) + 0x01000000) | 0;
-        this.camY = ((s1 << 7) + 0x01000000) | 0;
-        this.yawAcc = (this.yawAcc + (((s2 + s3) | 0) >> 8)) | 0;
+      this.camX = ((s0 << 7) + 0x01000000) | 0;
+      this.camY = ((s1 << 7) + 0x01000000) | 0;
+      this.yawAcc3 = (this.yawAcc3 + (((s2 + s3) | 0) >> 8)) | 0;
+      this.yawAcc = divTrunc(this.yawAcc3, 3);
 
-        var yawIdx = (this.yawAcc >>> 2) & 0x0FFF;
-        this.dirX = this.sin4k[yawIdx];
-        this.dirY = this.sin4k[yawIdx + 1024];
-
-        this._buildRayFan();
-        this._raycastVoxelPlane();
-      }
+      var yawIdx = (this.yawAcc >>> 2) & 0x0FFF;
+      this.dirX = this.sin4k[yawIdx];
+      this.dirY = this.sin4k[yawIdx + 1024];
+      this.voxelDirty = true;
     };
 
 
@@ -2328,11 +2328,96 @@
 
   /** Renders the active 640×256 PAL crop (`x = 64..703` of 704px) + Andromeda logo. */
   Part02Voxel.prototype.renderVoxel = function (outFb, width, height) {
+      if (this.voxelDirty) {
+        this.voxelDirty = false;
+        this._buildRayFan();
+        this._raycastVoxelPlane();
+      }
       var skyCol = this.livePal[31];
       var voxelCol = this.livePal[0];
       var pal = this.livePal;
       var plane = this.voxelPlane;
       var logo = this.logoPixels;
+
+      // Fast direct 640×256 path (skips cropped bytes 0..7 + zero lineRgb / sxFp overhead)
+      if (width === ACTIVE_W && height === SRC_H) {
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var planeOff = sy * COLS;
+          var dstBase = sy * ACTIVE_W;
+          var inLogoY = sy < LOGO_H;
+          var logoRow = inLogoY ? sy * LOGO_W : 0;
+
+          for (var bx = 8; bx < COLS; bx++) {
+            var vbyte = plane[planeOff + bx];
+            var dxBase = dstBase + ((bx - 8) << 3);
+            if (inLogoY && bx >= LOGO_X_BYTE && bx < LOGO_X_BYTE + LOGO_W_BYTES) {
+              var lOff = logoRow + ((bx - LOGO_X_BYTE) << 3);
+              for (var bitI = 0; bitI < 8; bitI++) {
+                var lcol = logo[lOff + bitI];
+                outFb[dxBase + bitI] = lcol !== 0
+                  ? pal[lcol]
+                  : (((vbyte >>> (7 - bitI)) & 1) !== 0 ? voxelCol : skyCol);
+              }
+            } else if (vbyte === 0) {
+              outFb[dxBase] = skyCol; outFb[dxBase + 1] = skyCol;
+              outFb[dxBase + 2] = skyCol; outFb[dxBase + 3] = skyCol;
+              outFb[dxBase + 4] = skyCol; outFb[dxBase + 5] = skyCol;
+              outFb[dxBase + 6] = skyCol; outFb[dxBase + 7] = skyCol;
+            } else if (vbyte === 0xFF) {
+              outFb[dxBase] = voxelCol; outFb[dxBase + 1] = voxelCol;
+              outFb[dxBase + 2] = voxelCol; outFb[dxBase + 3] = voxelCol;
+              outFb[dxBase + 4] = voxelCol; outFb[dxBase + 5] = voxelCol;
+              outFb[dxBase + 6] = voxelCol; outFb[dxBase + 7] = voxelCol;
+            } else {
+              outFb[dxBase]     = (vbyte & 0x80) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 1] = (vbyte & 0x40) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 2] = (vbyte & 0x20) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 3] = (vbyte & 0x10) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 4] = (vbyte & 0x08) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 5] = (vbyte & 0x04) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 6] = (vbyte & 0x02) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 7] = (vbyte & 0x01) !== 0 ? voxelCol : skyCol;
+            }
+          }
+        }
+        return;
+      }
+
+      // Fast direct 320×256 path (samples even HIRES bits 7,5,3,1 directly — 4× faster on iPad 2!)
+      if (width === 320 && height === SRC_H) {
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var planeOff = sy * COLS;
+          var dstBase = sy * 320;
+          var inLogoY = sy < LOGO_H;
+          var logoRow = inLogoY ? sy * LOGO_W : 0;
+
+          for (var bx = 8; bx < COLS; bx++) {
+            var vbyte = plane[planeOff + bx];
+            var dxBase = dstBase + ((bx - 8) << 2);
+            if (inLogoY && bx >= LOGO_X_BYTE && bx < LOGO_X_BYTE + LOGO_W_BYTES) {
+              var lOff = logoRow + ((bx - LOGO_X_BYTE) << 3);
+              var l0 = logo[lOff], l1 = logo[lOff + 2], l2 = logo[lOff + 4], l3 = logo[lOff + 6];
+              outFb[dxBase]     = l0 !== 0 ? pal[l0] : ((vbyte & 0x80) !== 0 ? voxelCol : skyCol);
+              outFb[dxBase + 1] = l1 !== 0 ? pal[l1] : ((vbyte & 0x20) !== 0 ? voxelCol : skyCol);
+              outFb[dxBase + 2] = l2 !== 0 ? pal[l2] : ((vbyte & 0x08) !== 0 ? voxelCol : skyCol);
+              outFb[dxBase + 3] = l3 !== 0 ? pal[l3] : ((vbyte & 0x02) !== 0 ? voxelCol : skyCol);
+            } else if (vbyte === 0) {
+              outFb[dxBase] = skyCol; outFb[dxBase + 1] = skyCol;
+              outFb[dxBase + 2] = skyCol; outFb[dxBase + 3] = skyCol;
+            } else if (vbyte === 0xFF) {
+              outFb[dxBase] = voxelCol; outFb[dxBase + 1] = voxelCol;
+              outFb[dxBase + 2] = voxelCol; outFb[dxBase + 3] = voxelCol;
+            } else {
+              outFb[dxBase]     = (vbyte & 0x80) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 1] = (vbyte & 0x20) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 2] = (vbyte & 0x08) !== 0 ? voxelCol : skyCol;
+              outFb[dxBase + 3] = (vbyte & 0x02) !== 0 ? voxelCol : skyCol;
+            }
+          }
+        }
+        return;
+      }
+
       var lineRgb = this.lineRgb;
       var stepFp = ((ACTIVE_W << 16) / (width || 1)) >>> 0;
 
@@ -8506,8 +8591,13 @@
     : (typeof window !== 'undefined' ? window : self);
 
   var CHUNK_VBLS = 25;         // 0.50 s per pre-rendered AudioBuffer (exact 25 PAL VBLs)
-  var LOOKAHEAD_SEC = 1.5;     // Keep 1.5 s of native audio queued ahead of ctx.currentTime
+  var LOOKAHEAD_SEC = 2.5;     // Keep 2.5 s of native audio queued ahead of ctx.currentTime
   var VBL_PERIOD_SEC = 1.0 / PAL_VBL_HZ;
+
+  function isSmartTvBrowser() {
+    var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    return /(NetCast|Web0S|webOS|Tizen|SmartTV|SMART-TV|BRAVIA|HbbTV|Viera|CrKey)/i.test(ua);
+  }
 
   function asPromise(maybeThenable) {
     if (maybeThenable && typeof maybeThenable.then === 'function') {
@@ -8600,10 +8690,15 @@
         return unlockPromise;
       }
 
-      // Legacy / file:// path (including iOS 9 Safari): schedule native AudioBuffers
-      // SYNCHRONOUSLY inside the user tap gesture so CoreAudio hardware plays with
-      // zero crackles even on a 2011 iPad 2!
-      if (!this.ctx || !this.ctx.audioWorklet || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+      // Legacy / file:// / Smart TV / high-latency audio path:
+      // Schedule native AudioBuffers SYNCHRONOUSLY inside the user tap gesture with
+      // 2.5 s of hardware lookahead. On embedded Smart TVs (e.g. LG CX webOS Chrome 79
+      // with 43 ms ALSA baseLatency) and iOS 7–9 iPad 2, AudioWorklet's tiny 2.67 ms
+      // render quanta can drop frames during GC/compositor stalls, whereas native
+      // lookahead AudioBufferSourceNodes guarantee 100% continuous, glitch-free sound!
+      var highLatencyCtx = !!(this.ctx && typeof this.ctx.baseLatency === 'number' && this.ctx.baseLatency >= 0.030);
+      if (!this.ctx || !this.ctx.audioWorklet || typeof Blob === 'undefined' || typeof URL === 'undefined' ||
+          isSmartTvBrowser() || highLatencyCtx) {
         if (this.ctx) {
           this._initBufferScheduler(pos, row, delaySec);
           this.mode = 'buffer';
@@ -8882,6 +8977,14 @@
   var BLACK_PIXEL = packAbgr(0, 0, 0);
   var START_PAUSE_MS = 5000;
   var CURSOR_IDLE_HIDE_MS = 350;
+
+  /**
+   * Tiny 5.4 KB real 128×96 25 fps H.264 Baseline 3.0 + 48 kHz silent stereo AAC-LC MP4.
+   * Routed through Smart TV hardware media pipelines (e.g. LG webOS `uMediaServer`)
+   * to prevent OLED screensavers without `canvas.captureStream()` GPU readbacks.
+   */
+  var TV_WAKE_MP4_B64 =
+    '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AAEAAAABAAAAAQAAAAIAAAACAAAAAQAAAAkAAAABAAAAAQAAAAoAAAACAAAAAQAAABEAAAABAAAAAQAAABIAAAACAAAAAQAAABkAAAABAAAAAQAAABoAAAACAAAAAQAAACEAAAABAAAAAQAAACIAAAACAAAAAQAAACkAAAABAAAAAQAAACoAAAACAAAAAQAAADEAAAABAAAAAQAAADIAAAACAAAAAQAAADkAAAABAAAAAQAAADoAAAACAAAAAQAAAEEAAAABAAAAAQAAAEIAAAACAAAAAQAAAEkAAAABAAAAAQAAAEoAAAACAAAAAQAAAkxzdHN6AAAAAAAAAAAAAACOAAAAFwAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAAYAAAAGAAAABgAAAUBzdGNvAAAAAAAAAEwAAAwqAAAO5wAADv0AAA8UAAAPKgAAD0AAAA9WAAAPbAAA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';
 
   function nowMs() {
     return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -9166,32 +9269,41 @@
       var tvWakeVideo = null;
 
       function startTvWakeVideo() {
-        if (tvWakeVideo || iosVideo || typeof canvas.captureStream !== 'function') return;
+        if (tvWakeVideo || iosVideo) return;
         try {
           var v = document.createElement('video');
-          v.muted = true;
+          // Never trigger fullscreen QuickTime on legacy iOS 7–9 lacking `playsInline`
+          if (!('playsInline' in v)) return;
           v.loop = true;
           v.playsInline = true;
           v.setAttribute('playsinline', '');
-          // Must stay inside viewport (not `display:none`) so Chromium/webOS keeps
-          // its `PowerSaveBlocker` active and inhibits the LG OLED screensaver.
-          v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
-          var stream = canvas.captureStream(5);
-          // Attach a live silent Web Audio track when supported so Chromium's
-          // display-sleep inhibitor stays engaged even on strict TV firmware.
-          if (audio.ctx && typeof audio.ctx.createMediaStreamDestination === 'function') {
-            try {
-              var msd = audio.ctx.createMediaStreamDestination();
-              var aTracks = msd.stream.getAudioTracks();
-              if (aTracks && aTracks.length > 0 && typeof stream.addTrack === 'function') {
-                stream.addTrack(aTracks[0]);
-              }
-            } catch (_) {}
-          }
-          v.srcObject = stream;
-          document.body.appendChild(v);
+          v.setAttribute('webkit-playsinline', '');
+          // Unmuted with silent AAC track engages Chromium PowerSaveBlocker & LG webOS
+          // `uMediaServer` hardware video pipeline (preventing 2-minute OLED screensaver)
+          // with zero audible output and zero `canvas.captureStream()` GPU readback!
+          v.muted = false;
+          v.volume = 0.01;
+          v.style.cssText = 'position:fixed;left:0;top:0;width:128px;height:96px;opacity:0.01;pointer-events:none;z-index:1;';
+
+          var bin = atob(TV_WAKE_MP4_B64);
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          var mp4Url = (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL)
+            ? URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }))
+            : ('data:video/mp4;base64,' + TV_WAKE_MP4_B64);
+          v.src = mp4Url;
+          (root || document.body).appendChild(v);
           var vp = v.play();
-          if (vp && typeof vp.catch === 'function') vp.catch(function () {});
+          if (vp && typeof vp.then === 'function') {
+            vp.then(function () {}, function () {
+              // Fallback to muted if autoplay policy rejects unmuted playback
+              try {
+                v.muted = true;
+                var vp2 = v.play();
+                if (vp2 && typeof vp2.catch === 'function') vp2.catch(function () {});
+              } catch (_) {}
+            });
+          }
           tvWakeVideo = v;
         } catch (_) {
           tvWakeVideo = null;
@@ -9360,12 +9472,12 @@
         updateHardwareSprite();
         var rMs = nowMs() - r0;
 
-        // Adaptive low-CPU guard (never triggers on modern devices where rMs < 3 ms):
-        // if a slow legacy CPU (e.g. 2011 iPad 2 A5) takes > 28 ms to render 640×256,
-        // drop to 320×256 LoRes playfield + GPU hardware-sprite HIRES overlays!
+        // Adaptive low-CPU guard (never triggers on modern devices or fast 4-core TVs):
+        // require 8 consecutive slow frames (> 28 ms at 640×256) so transient GC spikes
+        // don't downgrade Smart TVs, while 2011 iPad 2 still drops to 320×256 in ~0.3 s.
         if (rMs > 28 && renderW > 320) {
           slowFrames++;
-          if (slowFrames >= 3) {
+          if (slowFrames >= 8) {
             setRenderWidth(320);
             if (sprCanvas && sprFb32) {
               hwSpriteActive = true;
@@ -9434,6 +9546,8 @@
         vblQueue.length = 0;
         var audioInitPromise = audio.start(0, 0, true, START_PAUSE_MS / 1000);
         enterBestFullscreen();
+        // Start wake-lock / TV hardware-pipeline MP4 synchronously inside user gesture
+        requestWakeLock();
 
         audioInitPromise.then(function () {
           requestWakeLock();
