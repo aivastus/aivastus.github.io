@@ -125,7 +125,7 @@
     ? globalThis
     : (typeof window !== 'undefined' ? window : self);
 
-  const ASSET_MANIFEST = [
+  var ASSET_MANIFEST = [
     'nexus7.mod',
     'sin_lut.bin',
     'part01_dlta.bin',
@@ -572,12 +572,12 @@
     }
   })();
 
-  const SIN_PERIOD = 2048;
-  const SIN_MASK = SIN_PERIOD - 1;
-  const SIN_TABLE_LEN = 2560; // 2048 + 512 so cos(x) = sin[x + 512]
+  var SIN_PERIOD = 2048;
+  var SIN_MASK = SIN_PERIOD - 1;
+  var SIN_TABLE_LEN = 2560; // 2048 + 512 so cos(x) = sin[x + 512]
 
   /** @type {Int16Array} Populated once by `initFixedLut(assets['sin_lut.bin'])`. */
-  let SIN_LUT = new Int16Array(SIN_TABLE_LEN);
+  var SIN_LUT = new Int16Array(SIN_TABLE_LEN);
 
   /**
    * Loads the exact 2560-entry Q8.8 sine table (`[-256, +256]`) from `sin_lut.bin`.
@@ -585,11 +585,11 @@
    */
   function initFixedLut(bytes) {
     if (bytes.byteLength !== SIN_TABLE_LEN * 2) {
-      throw new Error(`sin_lut.bin must be ${SIN_TABLE_LEN * 2} bytes, got ${bytes.byteLength}`);
+      throw new Error('sin_lut.bin must be ' + (SIN_TABLE_LEN * 2) + ' bytes, got ' + bytes.byteLength);
     }
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const lut = new Int16Array(SIN_TABLE_LEN);
-    for (let i = 0; i < SIN_TABLE_LEN; i++) {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var lut = new Int16Array(SIN_TABLE_LEN);
+    for (var i = 0; i < SIN_TABLE_LEN; i++) {
       lut[i] = view.getInt16(i * 2, true);
     }
     SIN_LUT = lut;
@@ -647,7 +647,7 @@
   }
 
   function readI16LE(bytes, off) {
-    const v = bytes[off] | (bytes[off + 1] << 8);
+    var v = bytes[off] | (bytes[off + 1] << 8);
     return v & 0x8000 ? v - 0x10000 : v;
   }
 
@@ -674,7 +674,7 @@
   }
 
   function readI16BE(bytes, off) {
-    const v = (bytes[off] << 8) | bytes[off + 1];
+    var v = (bytes[off] << 8) | bytes[off + 1];
     return v & 0x8000 ? v - 0x10000 : v;
   }
 
@@ -690,8 +690,8 @@
   /** Reads `count` little-endian `u32` RGB24 colors into a packed ABGR32 `Uint32Array`. */
   function readAbgrPalette(bytes, count, byteOffset) {
     if (byteOffset === undefined) byteOffset = 0;
-    const pal = new Uint32Array(count);
-    for (let i = 0; i < count; i++) {
+    var pal = new Uint32Array(count);
+    for (var i = 0; i < count; i++) {
       pal[i] = xrgbToAbgr(readU32LE(bytes, byteOffset + i * 4));
     }
     return pal;
@@ -745,10 +745,10 @@
    *      drift — even from a single standalone `.js` file!
    */
 
-  const PAL_VBL_HZ = 50;
-  const PAULA_PAL_CLOCK = 3546894.6;
+  var PAL_VBL_HZ = 50;
+  var PAULA_PAL_CLOCK = 3546894.6;
 
-  const VIBRATO_SINE = new Uint8Array([
+  var VIBRATO_SINE = new Uint8Array([
     0,   24,  49,  74,  97,  120, 141, 161,
     180, 197, 212, 224, 235, 244, 250, 253,
     255, 253, 250, 244, 235, 224, 212, 197,
@@ -783,11 +783,11 @@
       if (modBytes.byteLength <= 1084) {
         throw new Error('MOD file too short');
       }
-      const sig = String.fromCharCode(
+      var sig = String.fromCharCode(
         modBytes[1080], modBytes[1081], modBytes[1082], modBytes[1083]
       );
       if (sig !== 'M.K.') {
-        throw new Error(`Expected ProTracker M.K. signature, got "${sig}"`);
+        throw new Error('Expected ProTracker M.K. signature, got "' + sig + '"');
       }
 
       this.sampleRate = sampleRate;
@@ -796,31 +796,31 @@
       this.songLen = modBytes[950];
       this.orderList = modBytes.subarray(952, 1080);
 
-      let maxPat = 0;
-      for (let i = 0; i < this.songLen; i++) {
+      var maxPat = 0;
+      for (var i = 0; i < this.songLen; i++) {
         if (this.orderList[i] > maxPat) maxPat = this.orderList[i];
       }
       this.numPats = maxPat + 1;
-      const patBytes = this.numPats * 1024;
+      var patBytes = this.numPats * 1024;
       this.patData = modBytes.subarray(1084, 1084 + patBytes);
 
       this.samples = new Array(31);
-      let smpOff = 1084 + patBytes;
-      for (let i = 0; i < 31; i++) {
-        const h = 20 + i * 30;
-        const lenWords = (modBytes[h + 22] << 8) | modBytes[h + 23];
-        const finetune = modBytes[h + 24] & 0x0F;
-        const volume = Math.min(64, modBytes[h + 25]);
-        const repOffW = (modBytes[h + 26] << 8) | modBytes[h + 27];
-        const repLenW = (modBytes[h + 28] << 8) | modBytes[h + 29];
+      var smpOff = 1084 + patBytes;
+      for (var i = 0; i < 31; i++) {
+        var h = 20 + i * 30;
+        var lenWords = (modBytes[h + 22] << 8) | modBytes[h + 23];
+        var finetune = modBytes[h + 24] & 0x0F;
+        var volume = Math.min(64, modBytes[h + 25]);
+        var repOffW = (modBytes[h + 26] << 8) | modBytes[h + 27];
+        var repLenW = (modBytes[h + 28] << 8) | modBytes[h + 29];
 
-        const byteLen = lenWords * 2;
-        const pcm = new Int8Array(modBytes.buffer, modBytes.byteOffset + smpOff, byteLen);
+        var byteLen = lenWords * 2;
+        var pcm = new Int8Array(modBytes.buffer, modBytes.byteOffset + smpOff, byteLen);
         smpOff += byteLen;
 
-        const loopStart = repOffW * 2;
-        const loopLen = repLenW * 2;
-        const hasLoop = repLenW > 1 && (loopStart + loopLen) <= byteLen;
+        var loopStart = repOffW * 2;
+        var loopLen = repLenW * 2;
+        var hasLoop = repLenW > 1 && (loopStart + loopLen) <= byteLen;
 
         this.samples[i] = { data: pcm, volume, finetune, loopStart, loopLen, hasLoop };
       }
@@ -857,23 +857,23 @@
      * @param {number} row - Pattern row (`0x00..0x3F`).
      */
     seek(pos, row) {
-      const targetPos = pos < this.songLen ? pos : 0;
-      const targetRow = row & 63;
+      var targetPos = pos < this.songLen ? pos : 0;
+      var targetRow = row & 63;
 
-      let activeSpeed = 6;
-      let scanPos = 0;
-      for (let steps = 0; scanPos < this.songLen && steps < 512; steps++) {
-        const pat = this.orderList[scanPos];
-        const patBase = pat * 1024;
-        const endRow = scanPos === targetPos ? targetRow : 64;
-        let jumpTarget = -1;
+      var activeSpeed = 6;
+      var scanPos = 0;
+      for (var steps = 0; scanPos < this.songLen && steps < 512; steps++) {
+        var pat = this.orderList[scanPos];
+        var patBase = pat * 1024;
+        var endRow = scanPos === targetPos ? targetRow : 64;
+        var jumpTarget = -1;
 
-        for (let r = 0; r < endRow; r++) {
-          const rowOff = patBase + r * 16;
-          for (let c = 0; c < 4; c++) {
-            const o = rowOff + c * 4;
-            const eff = this.patData[o + 2] & 0x0F;
-            const par = this.patData[o + 3];
+        for (var r = 0; r < endRow; r++) {
+          var rowOff = patBase + r * 16;
+          for (var c = 0; c < 4; c++) {
+            var o = rowOff + c * 4;
+            var eff = this.patData[o + 2] & 0x0F;
+            var par = this.patData[o + 3];
             if (eff === 0xF && par >= 1 && par <= 31) {
               activeSpeed = par;
             } else if (eff === 0xB) {
@@ -897,7 +897,7 @@
       this.halted = false;
       this.tick = 0;
       this.nextSongPos = -1;
-      for (let i = 0; i < 4; i++) {
+      for (var i = 0; i < 4; i++) {
         this.channels[i] = makeChannel();
       }
 
@@ -919,15 +919,15 @@
      * @param {(syncWord: number) => void} [onVbl] - Invoked once per exact 50 Hz PAL VBL tick.
      */
     renderStereoF32(outLeft, outRight, onVbl) {
-      const frames = outLeft.length;
-      let i = 0;
+      var frames = outLeft.length;
+      var i = 0;
       while (i < frames) {
         if (this.tickSampleRem <= 0) {
           this.advanceTick();
           this.tickSampleRem = this.samplesPerTick;
           if (onVbl) onVbl(this.syncWord());
         }
-        const chunk = Math.min(frames - i, this.tickSampleRem);
+        var chunk = Math.min(frames - i, this.tickSampleRem);
         this._mixChunk(outLeft, outRight, null, i, chunk);
         i += chunk;
         this.tickSampleRem -= chunk;
@@ -939,14 +939,14 @@
      * @param {Int16Array} outStereo - Interleaved `[L0, R0, L1, R1, ...]`.
      */
     renderStereoI16(outStereo) {
-      const frames = outStereo.length >> 1;
-      let i = 0;
+      var frames = outStereo.length >> 1;
+      var i = 0;
       while (i < frames) {
         if (this.tickSampleRem <= 0) {
           this.advanceTick();
           this.tickSampleRem = this.samplesPerTick;
         }
-        const chunk = Math.min(frames - i, this.tickSampleRem);
+        var chunk = Math.min(frames - i, this.tickSampleRem);
         this._mixChunk(null, null, outStereo, i, chunk);
         i += chunk;
         this.tickSampleRem -= chunk;
@@ -979,22 +979,22 @@
     }
 
     processRow() {
-      const pat = this.orderList[this.songPos];
-      const rowOff = pat * 1024 + this.row * 16;
+      var pat = this.orderList[this.songPos];
+      var rowOff = pat * 1024 + this.row * 16;
 
-      for (let chIdx = 0; chIdx < 4; chIdx++) {
-        const o = rowOff + chIdx * 4;
-        const b0 = this.patData[o];
-        const b1 = this.patData[o + 1];
-        const b2 = this.patData[o + 2];
-        const b3 = this.patData[o + 3];
+      for (var chIdx = 0; chIdx < 4; chIdx++) {
+        var o = rowOff + chIdx * 4;
+        var b0 = this.patData[o];
+        var b1 = this.patData[o + 1];
+        var b2 = this.patData[o + 2];
+        var b3 = this.patData[o + 3];
 
-        const smpNum = (b0 & 0xF0) | (b2 >>> 4);
-        const period = ((b0 & 0x0F) << 8) | b1;
-        const eff = b2 & 0x0F;
-        const par = b3;
+        var smpNum = (b0 & 0xF0) | (b2 >>> 4);
+        var period = ((b0 & 0x0F) << 8) | b1;
+        var eff = b2 & 0x0F;
+        var par = b3;
 
-        const ch = this.channels[chIdx];
+        var ch = this.channels[chIdx];
         ch.effect = eff;
         ch.param = par;
 
@@ -1003,7 +1003,7 @@
           ch.volume = this.samples[smpNum - 1].volume;
         }
 
-        const isTonePorta = eff === 0x3 || eff === 0x5;
+        var isTonePorta = eff === 0x3 || eff === 0x5;
         if (eff === 0x9 && par !== 0) {
           ch.sampleOffsetMem = par;
         }
@@ -1014,7 +1014,7 @@
           } else {
             ch.period = period;
             ch.vibPos = 0;
-            const startByte = eff === 0x9 ? (ch.sampleOffsetMem << 8) : 0;
+            var startByte = eff === 0x9 ? (ch.sampleOffsetMem << 8) : 0;
             ch.pos = startByte;
             ch.active =
               ch.sampleIdx >= 1 &&
@@ -1041,8 +1041,8 @@
             ch.volume = Math.min(64, par);
             break;
           case 0xE: {
-            const sub = par >>> 4;
-            const val = par & 0x0F;
+            var sub = par >>> 4;
+            var val = par & 0x0F;
             if (sub === 0xA) ch.volume = Math.min(64, ch.volume + val);
             else if (sub === 0xB) ch.volume = Math.max(0, ch.volume - val);
             break;
@@ -1060,8 +1060,8 @@
     }
 
     processTickEffects() {
-      for (let chIdx = 0; chIdx < 4; chIdx++) {
-        const ch = this.channels[chIdx];
+      for (var chIdx = 0; chIdx < 4; chIdx++) {
+        var ch = this.channels[chIdx];
         switch (ch.effect) {
           case 0x1:
             ch.period = Math.max(113, ch.period - ch.param);
@@ -1083,27 +1083,27 @@
             break;
           case 0x4:
             if (ch.period !== 0) {
-              const speed = ch.vibParam >>> 4;
-              const depth = ch.vibParam & 0x0F;
-              const pos = ch.vibPos & 63;
-              const sine = VIBRATO_SINE[pos & 31];
-              const delta = (sine * depth) >> 7;
-              const effP = pos < 32 ? ch.period + delta : ch.period - delta;
-              const clamped = effP < 113 ? 113 : (effP > 856 ? 856 : effP);
+              var speed = ch.vibParam >>> 4;
+              var depth = ch.vibParam & 0x0F;
+              var pos = ch.vibPos & 63;
+              var sine = VIBRATO_SINE[pos & 31];
+              var delta = (sine * depth) >> 7;
+              var effP = pos < 32 ? ch.period + delta : ch.period - delta;
+              var clamped = effP < 113 ? 113 : (effP > 856 ? 856 : effP);
               ch.step = this.periodToStep(clamped);
               ch.vibPos = (ch.vibPos + speed) & 0xFF;
             }
             break;
           case 0xA: {
-            const up = ch.param >>> 4;
-            const down = ch.param & 0x0F;
+            var up = ch.param >>> 4;
+            var down = ch.param & 0x0F;
             if (up > 0) ch.volume = Math.min(64, ch.volume + up);
             else ch.volume = Math.max(0, ch.volume - down);
             break;
           }
           case 0xE: {
-            const sub = ch.param >>> 4;
-            const val = ch.param & 0x0F;
+            var sub = ch.param >>> 4;
+            var val = ch.param & 0x0F;
             if (sub === 0x9 && val > 0 && (this.tick % val) === 0) {
               ch.pos = 0.0;
               ch.active =
@@ -1119,26 +1119,26 @@
 
     /** @private */
     _mixChunk(outL, outR, outI16, startFrame, count) {
-      const inv32768 = 1.0 / 32768.0;
-      for (let f = 0; f < count; f++) {
-        let left = 0;
-        let right = 0;
+      var inv32768 = 1.0 / 32768.0;
+      for (var f = 0; f < count; f++) {
+        var left = 0;
+        var right = 0;
 
-        for (let chIdx = 0; chIdx < 4; chIdx++) {
-          const ch = this.channels[chIdx];
+        for (var chIdx = 0; chIdx < 4; chIdx++) {
+          var ch = this.channels[chIdx];
           if (!ch.active || ch.sampleIdx === 0 || ch.step === 0.0) continue;
 
-          const smp = this.samples[ch.sampleIdx - 1];
-          const data = smp.data;
-          const endLimit = smp.hasLoop ? smp.loopStart + smp.loopLen : data.length;
-          const idx = ch.pos | 0;
+          var smp = this.samples[ch.sampleIdx - 1];
+          var data = smp.data;
+          var endLimit = smp.hasLoop ? smp.loopStart + smp.loopLen : data.length;
+          var idx = ch.pos | 0;
           if (idx >= data.length) {
             ch.active = false;
             continue;
           }
 
           // 4-tap Catmull-Rom cubic spline interpolation
-          let iM1;
+          var iM1;
           if (idx > 0) {
             iM1 = (smp.hasLoop && idx === smp.loopStart) ? endLimit - 1 : idx - 1;
           } else if (smp.hasLoop && smp.loopStart === 0) {
@@ -1146,21 +1146,21 @@
           } else {
             iM1 = 0;
           }
-          const iP1 = (idx + 1 < endLimit) ? idx + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
-          const iP2 = (iP1 + 1 < endLimit) ? iP1 + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
+          var iP1 = (idx + 1 < endLimit) ? idx + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
+          var iP2 = (iP1 + 1 < endLimit) ? iP1 + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
 
-          const ym1 = data[iM1];
-          const y0 = data[idx];
-          const y1 = data[iP1];
-          const y2 = data[iP2];
-          const t = ch.pos - idx;
+          var ym1 = data[iM1];
+          var y0 = data[idx];
+          var y1 = data[iP1];
+          var y2 = data[iP2];
+          var t = ch.pos - idx;
 
-          const c0 = y0;
-          const c1 = 0.5 * (y1 - ym1);
-          const c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
-          const c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
-          const interp = ((c3 * t + c2) * t + c1) * t + c0;
-          const sampleVal = (interp * ch.volume) | 0;
+          var c0 = y0;
+          var c1 = 0.5 * (y1 - ym1);
+          var c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+          var c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
+          var interp = ((c3 * t + c2) * t + c1) * t + c0;
+          var sampleVal = (interp * ch.volume) | 0;
 
           // Amiga Paula LRRL stereo layout with 25% stereo crossfeed
           if (chIdx === 0 || chIdx === 3) {
@@ -1174,7 +1174,7 @@
           ch.pos += ch.step;
           if (smp.hasLoop) {
             if (ch.pos >= endLimit) {
-              const overshoot = ch.pos - endLimit;
+              var overshoot = ch.pos - endLimit;
               ch.pos = smp.loopStart + (overshoot % smp.loopLen);
             }
           } else if (ch.pos >= data.length) {
@@ -1182,14 +1182,14 @@
           }
         }
 
-        let l = left * 2;
-        let r = right * 2;
+        var l = left * 2;
+        var r = right * 2;
         if (l < -32767) l = -32767;
         else if (l > 32767) l = 32767;
         if (r < -32767) r = -32767;
         else if (r > 32767) r = 32767;
 
-        const idxOut = startFrame + f;
+        var idxOut = startFrame + f;
         if (outI16 !== null) {
           outI16[idxOut * 2] = l;
           outI16[idxOut * 2 + 1] = r;
@@ -1211,54 +1211,54 @@
     var vibArr = [];
     for (var i = 0; i < VIBRATO_SINE.length; i++) vibArr.push(VIBRATO_SINE[i]);
     return [
-      `'use strict';`,
-      `const PAL_VBL_HZ = ${PAL_VBL_HZ};`,
-      `const PAULA_PAL_CLOCK = ${PAULA_PAL_CLOCK};`,
-      `const VIBRATO_SINE = new Uint8Array([${vibArr.join(',')}]);`,
+      "'use strict';",
+      'var PAL_VBL_HZ = ' + PAL_VBL_HZ + ';',
+      'var PAULA_PAL_CLOCK = ' + PAULA_PAL_CLOCK + ';',
+      'var VIBRATO_SINE = new Uint8Array([' + vibArr.join(',') + ']);',
       makeChannel.toString(),
       ModPlayer.toString(),
-      `class Nexus7ModWorklet extends AudioWorkletProcessor {`,
-      `  constructor() {`,
-      `    super();`,
-      `    this.player = null;`,
-      `    this.paused = false;`,
-      `    this.vblBatch = [];`,
-      `    var self = this;`,
-      `    this.port.onmessage = function (ev) {`,
-      `      const msg = ev.data;`,
-      `      if (!msg) return;`,
-      `      if (msg.type === 'init') {`,
-      `        self.player = new ModPlayer(new Uint8Array(msg.modBuffer), sampleRate);`,
-      `        if (typeof msg.pos === 'number') self.player.seek(msg.pos, msg.row || 0);`,
-      `        self.paused = !!msg.paused;`,
-      `        self.port.postMessage({ type: 'ready', syncWord: self.player.syncWord() });`,
-      `      } else if (msg.type === 'seek' && self.player) {`,
-      `        self.player.seek(msg.pos, msg.row || 0);`,
-      `      } else if (msg.type === 'pause') {`,
-      `        self.paused = !!msg.paused;`,
-      `      }`,
-      `    };`,
-      `  }`,
-      `  process(_inputs, outputs) {`,
-      `    const out = outputs[0];`,
-      `    if (!out || out.length < 2) return true;`,
-      `    const L = out[0];`,
-      `    const R = out[1];`,
-      `    if (!this.player || this.paused) {`,
-      `      L.fill(0);`,
-      `      R.fill(0);`,
-      `      return true;`,
-      `    }`,
-      `    const batch = this.vblBatch;`,
-      `    batch.length = 0;`,
-      `    this.player.renderStereoF32(L, R, function (sw) { batch.push(sw); });`,
-      `    if (batch.length > 0) {`,
-      `      this.port.postMessage({ type: 'vbls', syncWords: batch.slice() });`,
-      `    }`,
-      `    return true;`,
-      `  }`,
-      `}`,
-      `registerProcessor('nexus7-mod-worklet', Nexus7ModWorklet);`,
+      'class Nexus7ModWorklet extends AudioWorkletProcessor {',
+      '  constructor() {',
+      '    super();',
+      '    this.player = null;',
+      '    this.paused = false;',
+      '    this.vblBatch = [];',
+      '    var self = this;',
+      '    this.port.onmessage = function (ev) {',
+      '      var msg = ev.data;',
+      '      if (!msg) return;',
+      "      if (msg.type === 'init') {",
+      '        self.player = new ModPlayer(new Uint8Array(msg.modBuffer), sampleRate);',
+      "        if (typeof msg.pos === 'number') self.player.seek(msg.pos, msg.row || 0);",
+      '        self.paused = !!msg.paused;',
+      "        self.port.postMessage({ type: 'ready', syncWord: self.player.syncWord() });",
+      "      } else if (msg.type === 'seek' && self.player) {",
+      '        self.player.seek(msg.pos, msg.row || 0);',
+      "      } else if (msg.type === 'pause') {",
+      '        self.paused = !!msg.paused;',
+      '      }',
+      '    };',
+      '  }',
+      '  process(_inputs, outputs) {',
+      '    var out = outputs[0];',
+      '    if (!out || out.length < 2) return true;',
+      '    var L = out[0];',
+      '    var R = out[1];',
+      '    if (!this.player || this.paused) {',
+      '      L.fill(0);',
+      '      R.fill(0);',
+      '      return true;',
+      '    }',
+      '    var batch = this.vblBatch;',
+      '    batch.length = 0;',
+      '    this.player.renderStereoF32(L, R, function (sw) { batch.push(sw); });',
+      '    if (batch.length > 0) {',
+      "      this.port.postMessage({ type: 'vbls', syncWords: batch.slice() });",
+      '    }',
+      '    return true;',
+      '  }',
+      '}',
+      "registerProcessor('nexus7-mod-worklet', Nexus7ModWorklet);",
     ].join('\n');
   }
     return { PAL_VBL_HZ: PAL_VBL_HZ, ModPlayer: ModPlayer, buildModPlayerWorkletCode: buildModPlayerWorkletCode };
@@ -1307,21 +1307,21 @@
    * immediately dissolve into rainbow static!
    */
 
-  const SRC_W = 704;
-  const SRC_H = 136;
-  const PART01_SRC_W = SRC_W;
-  const PART01_SRC_H = SRC_H;
-  const ROW_BYTES = 88;
-  const INTERLEAVED_STRIDE = ROW_BYTES * 2; // 0xB0 = 176 bytes
-  const HALF_BUF_BYTES = INTERLEAVED_STRIDE * SRC_H; // 0x5D80 = 23,936 bytes
-  const FRAME_BUF_BYTES = HALF_BUF_BYTES * 2; // 0xBB00 = 47,872 bytes
-  const DLTA_STREAM1_OFFSET = 0x22CDC;
+  var SRC_W = 704;
+  var SRC_H = 136;
+  var PART01_SRC_W = SRC_W;
+  var PART01_SRC_H = SRC_H;
+  var ROW_BYTES = 88;
+  var INTERLEAVED_STRIDE = ROW_BYTES * 2; // 0xB0 = 176 bytes
+  var HALF_BUF_BYTES = INTERLEAVED_STRIDE * SRC_H; // 0x5D80 = 23,936 bytes
+  var FRAME_BUF_BYTES = HALF_BUF_BYTES * 2; // 0xBB00 = 47,872 bytes
+  var DLTA_STREAM1_OFFSET = 0x22CDC;
 
-  const FONT_STRIDE = 156; // 39 glyphs * 4 bytes (32px wide)
-  const FONT_H = 38;
-  const CHARSET = 'abcdefghijklmnopqrstuvwxyz1234567890.,-';
+  var FONT_STRIDE = 156; // 39 glyphs * 4 bytes (32px wide)
+  var FONT_H = 38;
+  var CHARSET = 'abcdefghijklmnopqrstuvwxyz1234567890.,-';
 
-  const GLYPH_WIDTHS = new Uint8Array([
+  var GLYPH_WIDTHS = new Uint8Array([
     0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x14, 0x04, // a..i
     0x14, 0x14, 0x14, 0x15, 0x15, 0x14, 0x14, 0x14, 0x14, // j..r
     0x15, 0x14, 0x14, 0x14, 0x14, 0x15, 0x14, 0x15, 0x08, // s..z, 1
@@ -1329,7 +1329,7 @@
     0x04, 0x06, 0x0C,                                     // . , -
   ]);
 
-  const CREDITS = [
+  var CREDITS = [
     { y: 0x28, spacing: 0x37, text: 'andromeda' },
     { y: 0x28, spacing: 0x28, text: 'dr.jekyll' },
     { y: 0x28, spacing: 0x28, text: 'mr.hyde' },
@@ -1338,10 +1338,10 @@
     { y: 0x28, spacing: 0x28, text: 'view' },
   ];
 
-  const BLACK_ABGR = packAbgr(0, 0, 0);
+  var BLACK_ABGR = packAbgr(0, 0, 0);
 
   function glyphIndex(ch) {
-    const idx = CHARSET.indexOf(ch);
+    var idx = CHARSET.indexOf(ch);
     return idx >= 0 ? idx : 0;
   }
 
@@ -1352,33 +1352,33 @@
 
   /** Alpha-blends two XRGB8888 colors by `alpha128 / 128`, returning ABGR32. */
   function blendRgbToAbgr(fromRgb, toRgb, alpha128) {
-    const a = alpha128 > 128 ? 128 : alpha128;
-    const inv = 128 - a;
-    const r0 = (fromRgb >>> 16) & 0xFF;
-    const g0 = (fromRgb >>> 8) & 0xFF;
-    const b0 = fromRgb & 0xFF;
-    const r1 = (toRgb >>> 16) & 0xFF;
-    const g1 = (toRgb >>> 8) & 0xFF;
-    const b1 = toRgb & 0xFF;
-    const r = (r0 * inv + r1 * a) >>> 7;
-    const g = (g0 * inv + g1 * a) >>> 7;
-    const b = (b0 * inv + b1 * a) >>> 7;
+    var a = alpha128 > 128 ? 128 : alpha128;
+    var inv = 128 - a;
+    var r0 = (fromRgb >>> 16) & 0xFF;
+    var g0 = (fromRgb >>> 8) & 0xFF;
+    var b0 = fromRgb & 0xFF;
+    var r1 = (toRgb >>> 16) & 0xFF;
+    var g1 = (toRgb >>> 8) & 0xFF;
+    var b1 = toRgb & 0xFF;
+    var r = (r0 * inv + r1 * a) >>> 7;
+    var g = (g0 * inv + g1 * a) >>> 7;
+    var b = (b0 * inv + b1 * a) >>> 7;
     return packAbgr(r, g, b);
   }
 
   /** Alpha-blends an ABGR32 color toward an XRGB8888 target by `alpha128 / 128`. */
   function blendAbgrToRgb(fromAbgr, toRgb, alpha128) {
-    const a = alpha128 > 128 ? 128 : alpha128;
-    const inv = 128 - a;
-    const r0 = fromAbgr & 0xFF;
-    const g0 = (fromAbgr >>> 8) & 0xFF;
-    const b0 = (fromAbgr >>> 16) & 0xFF;
-    const r1 = (toRgb >>> 16) & 0xFF;
-    const g1 = (toRgb >>> 8) & 0xFF;
-    const b1 = toRgb & 0xFF;
-    const r = (r0 * inv + r1 * a) >>> 7;
-    const g = (g0 * inv + g1 * a) >>> 7;
-    const b = (b0 * inv + b1 * a) >>> 7;
+    var a = alpha128 > 128 ? 128 : alpha128;
+    var inv = 128 - a;
+    var r0 = fromAbgr & 0xFF;
+    var g0 = (fromAbgr >>> 8) & 0xFF;
+    var b0 = (fromAbgr >>> 16) & 0xFF;
+    var r1 = (toRgb >>> 16) & 0xFF;
+    var g1 = (toRgb >>> 8) & 0xFF;
+    var b1 = toRgb & 0xFF;
+    var r = (r0 * inv + r1 * a) >>> 7;
+    var g = (g0 * inv + g1 * a) >>> 7;
+    var b = (b0 * inv + b1 * a) >>> 7;
     return packAbgr(r, g, b);
   }
 
@@ -1389,19 +1389,19 @@
       this.dltaStreams = assets['part01_dlta.bin'];
       this.fontData = assets['part01_font.bin'];
 
-      const fadeBytes = assets['part01_fade_curve.bin'];
+      var fadeBytes = assets['part01_fade_curve.bin'];
       this.fadeCurve = new Uint16Array(129);
-      for (let i = 0; i < 129; i++) {
+      for (var i = 0; i < 129; i++) {
         this.fadeCurve[i] = readU16LE(fadeBytes, i * 2);
       }
 
-      const palBytes = assets['part01_palettes.bin'];
+      var palBytes = assets['part01_palettes.bin'];
       this.fgTarget = new Uint32Array(3);
-      for (let i = 0; i < 3; i++) {
+      for (var i = 0; i < 3; i++) {
         this.fgTarget[i] = readU32LE(palBytes, i * 4);
       }
       this.bgTarget = new Uint32Array(16);
-      for (let i = 0; i < 16; i++) {
+      for (var i = 0; i < 16; i++) {
         this.bgTarget[i] = readU32LE(palBytes, (3 + i) * 4);
       }
 
@@ -1433,36 +1433,36 @@
 
     /** Replicates exact 68k PRNG ($0eec, seed $0fda) and word centering ($0c5a..$0cf8). */
     _initCreditsScatter() {
-      let d0 = 0xAEC2, d1 = 0x3F2B, d2 = 0xE9AD, d3 = 0xA39E;
+      var d0 = 0xAEC2, d1 = 0x3F2B, d2 = 0xE9AD, d3 = 0xA39E;
       function nextRand() {
-        let s = d1 + d0; d1 = s & 0xFFFF; let x = s >>> 16;
+        var s = d1 + d0; d1 = s & 0xFFFF; var x = s >>> 16;
         s = d2 + d1 + x; d2 = s & 0xFFFF; x = s >>> 16;
         s = d3 + d2 + x; d3 = s & 0xFFFF; x = s >>> 16;
         s = d0 + d3 + x; d0 = s & 0xFFFF;
         return d0;
       };
 
-      const randDx = new Int32Array(47);
-      const randDy = new Int32Array(47);
-      for (let i = 0; i < 47; i++) {
+      var randDx = new Int32Array(47);
+      var randDy = new Int32Array(47);
+      for (var i = 0; i < 47; i++) {
         randDx[i] = (nextRand() % 0xC8) - 0x64;
         randDy[i] = (nextRand() % 0x50) - 0x28;
       }
 
-      let rIdx = 0;
+      var rIdx = 0;
       this.wordLetters = CREDITS.map(function (cred) {
-        let totalW = 0;
-        for (let i = 0; i < cred.text.length; i++) {
+        var totalW = 0;
+        for (var i = 0; i < cred.text.length; i++) {
           totalW += GLYPH_WIDTHS[glyphIndex(cred.text[i])] + cred.spacing;
         }
         totalW -= cred.spacing;
 
-        let curX = divTrunc(704 - totalW, 2);
-        const letters = [];
-        for (let i = 0; i < cred.text.length; i++) {
-          const g = glyphIndex(cred.text[i]);
-          const sx = clamp(curX + randDx[rIdx], 0, 0x28F);
-          const sy = clamp(cred.y + randDy[rIdx], 0, 0x61);
+        var curX = divTrunc(704 - totalW, 2);
+        var letters = [];
+        for (var i = 0; i < cred.text.length; i++) {
+          var g = glyphIndex(cred.text[i]);
+          var sx = clamp(curX + randDx[rIdx], 0, 0x28F);
+          var sy = clamp(cred.y + randDy[rIdx], 0, 0x61);
           rIdx++;
           letters.push({ glyphIdx: g, startX: sx, startY: sy, targetX: curX, targetY: cred.y });
           curX += GLYPH_WIDTHS[g] + cred.spacing;
@@ -1476,7 +1476,7 @@
       this.vblTick = (this.vblTick + 1) >>> 0;
       this.halfStepToggle = !this.halfStepToggle;
 
-      const backIdx = 1 - this.frontIdx;
+      var backIdx = 1 - this.frontIdx;
       if (this.halfStepToggle) {
         this.stream0Pos = this._applyDltaHalf(
           this.bgBufs[backIdx].subarray(0, HALF_BUF_BYTES),
@@ -1499,7 +1499,7 @@
     }
 
     _applyDltaHalf(dstHalf, pos, streamStart) {
-      const dlta = this.dltaStreams;
+      var dlta = this.dltaStreams;
       // "ENDP" = 0x45, 0x4E, 0x44, 0x50 ; "DLTA" = 0x44, 0x4C, 0x54, 0x41
       if (matchTag4(dlta, pos, 0x45, 0x4E, 0x44, 0x50)) {
         pos = streamStart;
@@ -1511,17 +1511,17 @@
       pos += 4; // skip "DLTA"
 
       while (pos + 4 <= dlta.length && !matchTag4(dlta, pos, 0x44, 0x4C, 0x54, 0x41)) {
-        const offRaw = readI16BE(dlta, pos);
-        const cntRaw = readI16BE(dlta, pos + 2);
+        var offRaw = readI16BE(dlta, pos);
+        var cntRaw = readI16BE(dlta, pos + 2);
         pos += 4;
 
-        let dstOff = offRaw > 0 ? offRaw : 0;
+        var dstOff = offRaw > 0 ? offRaw : 0;
         if (cntRaw < 0) {
-          const runLen = -cntRaw;
-          const b0 = dlta[pos];
-          const b1 = dlta[pos + 1];
+          var runLen = -cntRaw;
+          var b0 = dlta[pos];
+          var b1 = dlta[pos + 1];
           pos += 2;
-          for (let k = 0; k < runLen; k++) {
+          for (var k = 0; k < runLen; k++) {
             if (dstOff + ROW_BYTES < dstHalf.length) {
               dstHalf[dstOff] = b0;
               dstHalf[dstOff + ROW_BYTES] = b1;
@@ -1529,9 +1529,9 @@
             dstOff += INTERLEAVED_STRIDE;
           }
         } else {
-          for (let k = 0; k < cntRaw; k++) {
-            const b0 = dlta[pos];
-            const b1 = dlta[pos + 1];
+          for (var k = 0; k < cntRaw; k++) {
+            var b0 = dlta[pos];
+            var b1 = dlta[pos + 1];
             pos += 2;
             if (dstOff + ROW_BYTES < dstHalf.length) {
               dstHalf[dstOff] = b0;
@@ -1565,61 +1565,61 @@
 
       if (this.wordTick <= 0x80) {
         this.textOverlay.fill(0);
-        const t = this.wordTick;
-        const letters = this.wordLetters[this.wordIdx];
-        for (let i = 0; i < letters.length; i++) {
-          const la = letters[i];
-          const x = la.startX + divTrunc((la.targetX - la.startX) * t, 128);
-          const y = la.startY + divTrunc((la.targetY - la.startY) * t, 128);
+        var t = this.wordTick;
+        var letters = this.wordLetters[this.wordIdx];
+        for (var i = 0; i < letters.length; i++) {
+          var la = letters[i];
+          var x = la.startX + divTrunc((la.targetX - la.startX) * t, 128);
+          var y = la.startY + divTrunc((la.targetY - la.startY) * t, 128);
           this._blitGlyph(la.glyphIdx, x, y);
         }
       }
     }
 
     _blitGlyph(glyphIdx, dstX, dstY) {
-      const gOff = glyphIdx * 4;
-      const font = this.fontData;
-      const overlay = this.textOverlay;
-      for (let gy = 0; gy < FONT_H; gy++) {
-        const py = dstY + gy;
+      var gOff = glyphIdx * 4;
+      var font = this.fontData;
+      var overlay = this.textOverlay;
+      for (var gy = 0; gy < FONT_H; gy++) {
+        var py = dstY + gy;
         if (py < 0 || py >= SRC_H) continue;
-        const p0 = readU32BE(font, (gy * 2) * FONT_STRIDE + gOff);
-        const p1 = readU32BE(font, (gy * 2 + 1) * FONT_STRIDE + gOff);
-        const rowBase = py * SRC_W;
-        for (let gx = 0; gx < 32; gx++) {
-          const px = dstX + gx;
+        var p0 = readU32BE(font, (gy * 2) * FONT_STRIDE + gOff);
+        var p1 = readU32BE(font, (gy * 2 + 1) * FONT_STRIDE + gOff);
+        var rowBase = py * SRC_W;
+        for (var gx = 0; gx < 32; gx++) {
+          var px = dstX + gx;
           if (px < 0 || px >= SRC_W) continue;
-          const shift = 31 - gx;
-          const val = ((p0 >>> shift) & 1) | (((p1 >>> shift) & 1) << 1);
+          var shift = 31 - gx;
+          var val = ((p0 >>> shift) & 1) | (((p1 >>> shift) & 1) << 1);
           if (val !== 0) overlay[rowBase + px] |= val;
         }
       }
     }
 
     _updatePalettes() {
-      const bgAlpha = this.fadeCurve[this.vblTick < 128 ? this.vblTick : 128];
-      const pal = this.palette64;
-      for (let bg = 0; bg < 16; bg++) {
+      var bgAlpha = this.fadeCurve[this.vblTick < 128 ? this.vblTick : 128];
+      var pal = this.palette64;
+      for (var bg = 0; bg < 16; bg++) {
         pal[bg] = blendRgbToAbgr(0x000000, this.bgTarget[bg], bgAlpha);
       }
 
-      let textAlpha = 0;
+      var textAlpha = 0;
       if (this.vblTick >= 0x190 && !this.creditsDone) {
         if (this.wordTick <= 0x80) {
           textAlpha = this.fadeCurve[this.wordTick];
         } else if (this.wordTick < 0xF2) {
           textAlpha = 128;
         } else {
-          const drop = (this.wordTick - 0xF2) * 2;
-          const rem = drop < 128 ? 128 - drop : 0;
+          var drop = (this.wordTick - 0xF2) * 2;
+          var rem = drop < 128 ? 128 - drop : 0;
           textAlpha = this.fadeCurve[rem < 128 ? rem : 128];
         }
       }
 
-      for (let fgI = 0; fgI < 3; fgI++) {
-        const fgCol = this.fgTarget[fgI];
-        const base = (fgI + 1) * 16;
-        for (let bg = 0; bg < 16; bg++) {
+      for (var fgI = 0; fgI < 3; fgI++) {
+        var fgCol = this.fgTarget[fgI];
+        var base = (fgI + 1) * 16;
+        for (var bg = 0; bg < 16; bg++) {
           pal[base + bg] = blendAbgrToRgb(pal[bg], fgCol, textAlpha);
         }
       }
@@ -1634,31 +1634,31 @@
     render(outFb, width, height) {
       outFb.fill(BLACK_ABGR, 0, width * height);
 
-      const dstW = width;
-      const dstH = Math.min(height, ((dstW * (SRC_H * 2)) / SRC_W) | 0);
-      const yOffset = ((height - dstH) / 2) | 0;
+      var dstW = width;
+      var dstH = Math.min(height, ((dstW * (SRC_H * 2)) / SRC_W) | 0);
+      var yOffset = ((height - dstH) / 2) | 0;
 
-      const front = this.bgBufs[this.frontIdx];
-      const pal = this.palette64;
-      const overlay = this.textOverlay;
-      const lineRgb = this.lineRgb;
-      const stepFp = ((SRC_W << 16) / (dstW || 1)) >>> 0;
+      var front = this.bgBufs[this.frontIdx];
+      var pal = this.palette64;
+      var overlay = this.textOverlay;
+      var lineRgb = this.lineRgb;
+      var stepFp = ((SRC_W << 16) / (dstW || 1)) >>> 0;
 
-      for (let dy = 0; dy < dstH; dy++) {
-        const sy = ((dy * SRC_H) / dstH) | 0;
-        const half0Row = sy * INTERLEAVED_STRIDE;
-        const half1Row = HALF_BUF_BYTES + half0Row;
-        const txtBase = sy * SRC_W;
+      for (var dy = 0; dy < dstH; dy++) {
+        var sy = ((dy * SRC_H) / dstH) | 0;
+        var half0Row = sy * INTERLEAVED_STRIDE;
+        var half1Row = HALF_BUF_BYTES + half0Row;
+        var txtBase = sy * SRC_W;
 
-        let x = 0;
-        for (let bx = 0; bx < ROW_BYTES; bx++) {
-          const p0 = front[half0Row + bx];
-          const p1 = front[half0Row + ROW_BYTES + bx];
-          const p2 = front[half1Row + bx];
-          const p3 = front[half1Row + ROW_BYTES + bx];
+        var x = 0;
+        for (var bx = 0; bx < ROW_BYTES; bx++) {
+          var p0 = front[half0Row + bx];
+          var p1 = front[half0Row + ROW_BYTES + bx];
+          var p2 = front[half1Row + bx];
+          var p3 = front[half1Row + ROW_BYTES + bx];
 
-          for (let shift = 7; shift >= 0; shift--) {
-            const bgIdx =
+          for (var shift = 7; shift >= 0; shift--) {
+            var bgIdx =
               ((p0 >>> shift) & 1) |
               (((p1 >>> shift) & 1) << 1) |
               (((p2 >>> shift) & 1) << 2) |
@@ -1668,9 +1668,9 @@
           }
         }
 
-        const dstBase = (yOffset + dy) * width;
-        let sxFp = 0;
-        for (let dx = 0; dx < dstW; dx++) {
+        var dstBase = (yOffset + dy) * width;
+        var sxFp = 0;
+        for (var dx = 0; dx < dstW; dx++) {
           outFb[dstBase + dx] = lineRgb[sxFp >>> 16];
           sxFp = (sxFp + stepFp) >>> 0;
         }
@@ -1728,24 +1728,24 @@
    */
 
 
-  const SRC_W = 704;
-  const ACTIVE_X0 = 64;
-  const ACTIVE_W = 640;
-  const SRC_H = 256;
-  const COLS = 88;
-  const DEPTH_STEPS = 40;
-  const ELEV_LEVELS = 32;
-  const HEIGHT_LEVELS = 64;
+  var SRC_W = 704;
+  var ACTIVE_X0 = 64;
+  var ACTIVE_W = 640;
+  var SRC_H = 256;
+  var COLS = 88;
+  var DEPTH_STEPS = 40;
+  var ELEV_LEVELS = 32;
+  var HEIGHT_LEVELS = 64;
 
-  const LOGO_W_BYTES = 22;
-  const LOGO_W = LOGO_W_BYTES * 8; // 176 HIRES px
-  const LOGO_H = 74;
-  const LOGO_X_BYTE = 66; // Exact verbatim `adda.w #$42` (`66*8 - 64 = 464`)
+  var LOGO_W_BYTES = 22;
+  var LOGO_W = LOGO_W_BYTES * 8; // 176 HIRES px
+  var LOGO_H = 74;
+  var LOGO_X_BYTE = 66; // Exact verbatim `adda.w #$42` (`66*8 - 64 = 464`)
 
-  const BLACK_ABGR = packAbgr(0, 0, 0);
-  const WHITE_ABGR = packAbgr(255, 255, 255);
+  var BLACK_ABGR = packAbgr(0, 0, 0);
+  var WHITE_ABGR = packAbgr(255, 255, 255);
 
-  const GLITCH_WINDOWS = [
+  var GLITCH_WINDOWS = [
     [0x20, 0x120], [0x20, 0x120], [0x20, 0x120], [0x20, 0x120],
     [0x20, 0x120], [0x20, 0x120], [0x20, 0x120], [0x20, 0x120],
     [0x20, 0x120], [0x28, 0x118], [0x30, 0x110], [0x38, 0x108],
@@ -1754,7 +1754,7 @@
   ];
 
   function popcount8(b) {
-    let c = 0, v = b & 0xFF;
+    var c = 0, v = b & 0xFF;
     while (v) { v &= v - 1; c++; }
     return c;
   }
@@ -1762,26 +1762,26 @@
   class Part02Voxel {
     /** @param {Record<string, Uint8Array>} assets */
     constructor(assets) {
-      const mapBytes = assets['part02_voxel_map.bin'];
+      var mapBytes = assets['part02_voxel_map.bin'];
       this.voxelMap = new Uint16Array(262144);
-      for (let i = 0; i < 262144; i++) {
+      for (var i = 0; i < 262144; i++) {
         this.voxelMap[i] = readU16LE(mapBytes, i * 2);
       }
 
-      const sinBytes = assets['part02_sin4k.bin'];
+      var sinBytes = assets['part02_sin4k.bin'];
       this.sin4k = new Int32Array(5120);
-      for (let i = 0; i < 5120; i++) {
+      for (var i = 0; i < 5120; i++) {
         this.sin4k[i] = readI32LE(sinBytes, i * 4);
       }
 
       // Exact 12-bit quantized AGA palette (`BPLCON3=$0020` in 03_part @ 0x1f4c)
-      const palBytes = assets['part02_palette.bin'];
+      var palBytes = assets['part02_palette.bin'];
       this.targetPalRgb = new Uint32Array(32);
-      for (let i = 0; i < 32; i++) {
-        const raw = readU32LE(palBytes, i * 4);
-        const r4 = (raw >>> 20) & 0xF;
-        const g4 = (raw >>> 12) & 0xF;
-        const b4 = (raw >>> 4) & 0xF;
+      for (var i = 0; i < 32; i++) {
+        var raw = readU32LE(palBytes, i * 4);
+        var r4 = (raw >>> 20) & 0xF;
+        var g4 = (raw >>> 12) & 0xF;
+        var b4 = (raw >>> 4) & 0xF;
         this.targetPalRgb[i] = ((r4 * 0x11) << 16) | ((g4 * 0x11) << 8) | (b4 * 0x11);
       }
 
@@ -1819,9 +1819,9 @@
     }
 
     _nextRand() {
-      const p = this.prng;
-      let r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3];
-      let s = r1 + r0; r1 = s & 0xFFFF; let x = s >>> 16;
+      var p = this.prng;
+      var r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3];
+      var s = r1 + r0; r1 = s & 0xFFFF; var x = s >>> 16;
       s = r2 + r1 + x; r2 = s & 0xFFFF; x = s >>> 16;
       s = r3 + r2 + x; r3 = s & 0xFFFF; x = s >>> 16;
       s = r0 + r3 + x; r0 = s & 0xFFFF;
@@ -1832,14 +1832,14 @@
     /** Replicates `086a..08a8`: 8 popcount levels × 513 stochastic dither masks. */
     _initDitherTable() {
       this.ditherTable.fill(0xFF);
-      let idx = 0;
-      for (let targetBits = 1; targetBits <= 8; targetBits++) {
-        for (let count = 0; count < 513; count++) {
-          let mask = 0;
+      var idx = 0;
+      for (var targetBits = 1; targetBits <= 8; targetBits++) {
+        for (var count = 0; count < 513; count++) {
+          var mask = 0;
           while (popcount8(mask) < targetBits) {
-            const rot = this._nextRand() & 7;
+            var rot = this._nextRand() & 7;
             // rotr(1, rot) on 8-bit byte
-            const bit = ((1 >>> rot) | (1 << ((8 - rot) & 7))) & 0xFF;
+            var bit = ((1 >>> rot) | (1 << ((8 - rot) & 7))) & 0xFF;
             mask |= bit;
           }
           this.ditherTable[idx++] = mask;
@@ -1849,17 +1849,17 @@
 
     /** Replicates `1aaa..1b0c`: screen-Y projection table for 32 elev × 40 depth × 64 height. */
     _initProjTable() {
-      const pt = this.projTable;
-      for (let elev = 0; elev < ELEV_LEVELS; elev++) {
-        const d3 = 0x5DC + elev * 0x28;
-        for (let step = 0; step < DEPTH_STEPS; step++) {
-          const d7 = 39 - step;
-          const d5 = 5 + step;
-          const d0 = (((d7 * 0x82) / 0x27) | 0) + 0x64;
-          const d6 = ((d3 / d5) | 0) + 0x6A;
-          const base = (elev * DEPTH_STEPS + step) * HEIGHT_LEVELS;
-          for (let h = 0; h < HEIGHT_LEVELS; h++) {
-            let y = d6 - ((h * d0) >> 6);
+      var pt = this.projTable;
+      for (var elev = 0; elev < ELEV_LEVELS; elev++) {
+        var d3 = 0x5DC + elev * 0x28;
+        for (var step = 0; step < DEPTH_STEPS; step++) {
+          var d7 = 39 - step;
+          var d5 = 5 + step;
+          var d0 = (((d7 * 0x82) / 0x27) | 0) + 0x64;
+          var d6 = ((d3 / d5) | 0) + 0x6A;
+          var base = (elev * DEPTH_STEPS + step) * HEIGHT_LEVELS;
+          for (var h = 0; h < HEIGHT_LEVELS; h++) {
+            var y = d6 - ((h * d0) >> 6);
             if (y < 0) y = 0;
             if (y > 256) y = 257;
             pt[base + h] = y;
@@ -1869,14 +1869,14 @@
     }
 
     _initLogoPixels(logoBytes) {
-      const planeBytes = LOGO_W_BYTES * LOGO_H;
-      for (let y = 0; y < LOGO_H; y++) {
-        for (let x = 0; x < LOGO_W; x++) {
-          const bx = x >> 3;
-          const shift = 7 - (x & 7);
-          let col = 0;
-          for (let p = 0; p < 5; p++) {
-            const bit = (logoBytes[p * planeBytes + y * LOGO_W_BYTES + bx] >>> shift) & 1;
+      var planeBytes = LOGO_W_BYTES * LOGO_H;
+      for (var y = 0; y < LOGO_H; y++) {
+        for (var x = 0; x < LOGO_W; x++) {
+          var bx = x >> 3;
+          var shift = 7 - (x & 7);
+          var col = 0;
+          for (var p = 0; p < 5; p++) {
+            var bit = (logoBytes[p * planeBytes + y * LOGO_W_BYTES + bx] >>> shift) & 1;
             col |= bit << p;
           }
           this.logoPixels[y * LOGO_W + x] = col;
@@ -1905,16 +1905,16 @@
 
       // Real stock A1200 16.67Hz main-loop cadence (1 update per 3 VBLs)
       if ((this.voxelVbl % 3) === 1) {
-        const s0 = this.sin4k[(this.ang0 >>> 2) & 0x0FFF];
-        const s1 = this.sin4k[(this.ang1 >>> 2) & 0x0FFF];
-        const s2 = this.sin4k[(this.ang2 >>> 2) & 0x0FFF];
-        const s3 = this.sin4k[(this.ang3 >>> 2) & 0x0FFF];
+        var s0 = this.sin4k[(this.ang0 >>> 2) & 0x0FFF];
+        var s1 = this.sin4k[(this.ang1 >>> 2) & 0x0FFF];
+        var s2 = this.sin4k[(this.ang2 >>> 2) & 0x0FFF];
+        var s3 = this.sin4k[(this.ang3 >>> 2) & 0x0FFF];
 
         this.camX = ((s0 << 7) + 0x01000000) | 0;
         this.camY = ((s1 << 7) + 0x01000000) | 0;
         this.yawAcc = (this.yawAcc + (((s2 + s3) | 0) >> 8)) | 0;
 
-        const yawIdx = (this.yawAcc >>> 2) & 0x0FFF;
+        var yawIdx = (this.yawAcc >>> 2) & 0x0FFF;
         this.dirX = this.sin4k[yawIdx];
         this.dirY = this.sin4k[yawIdx + 1024];
 
@@ -1928,27 +1928,27 @@
         this.livePal.fill(WHITE_ABGR);
         return;
       }
-      const t = this.voxelVbl < 32 ? this.voxelVbl : 32;
-      for (let i = 0; i < 32; i++) {
-        const target = this.targetPalRgb[i];
-        const tr = (target >>> 16) & 0xFF;
-        const tg = (target >>> 8) & 0xFF;
-        const tb = target & 0xFF;
-        const r = clamp((((tr - 255) * t) >> 5) + 255, 0, 255);
-        const g = clamp((((tg - 255) * t) >> 5) + 255, 0, 255);
-        const b = clamp((((tb - 255) * t) >> 5) + 255, 0, 255);
+      var t = this.voxelVbl < 32 ? this.voxelVbl : 32;
+      for (var i = 0; i < 32; i++) {
+        var target = this.targetPalRgb[i];
+        var tr = (target >>> 16) & 0xFF;
+        var tg = (target >>> 8) & 0xFF;
+        var tb = target & 0xFF;
+        var r = clamp((((tr - 255) * t) >> 5) + 255, 0, 255);
+        var g = clamp((((tg - 255) * t) >> 5) + 255, 0, 255);
+        var b = clamp((((tb - 255) * t) >> 5) + 255, 0, 255);
         this.livePal[i] = packAbgr(r, g, b);
       }
     }
 
     _buildRayFan() {
-      const sx = this.dirX >> 6;
-      const sy = this.dirY >> 6;
-      const rdx = this.rayDx;
-      const rdy = this.rayDy;
+      var sx = this.dirX >> 6;
+      var sy = this.dirY >> 6;
+      var rdx = this.rayDx;
+      var rdy = this.rayDy;
 
-      let d0 = 0, d1 = 0, d2 = this.dirY, d3 = (-this.dirX) | 0;
-      for (let k = 0; k < 44; k++) {
+      var d0 = 0, d1 = 0, d2 = this.dirY, d3 = (-this.dirX) | 0;
+      for (var k = 0; k < 44; k++) {
         d0 = (d0 + sx) | 0;
         d1 = (d1 + sy) | 0;
         d2 = (d2 + sx + sx) | 0;
@@ -1958,7 +1958,7 @@
       }
 
       d0 = 0; d1 = 0; d2 = this.dirY; d3 = (-this.dirX) | 0;
-      for (let k = 0; k < 44; k++) {
+      for (var k = 0; k < 44; k++) {
         d0 = (d0 - sx) | 0;
         d1 = (d1 - sy) | 0;
         d2 = (d2 - sx - sx) | 0;
@@ -1969,47 +1969,47 @@
     }
 
     _raycastVoxelPlane() {
-      const plane = this.voxelPlane;
+      var plane = this.voxelPlane;
       plane.fill(0);
 
-      const stepX = divTrunc(this.dirX, 3);
-      const stepY = divTrunc(this.dirY, 3);
-      let originX = (this.camX - Math.imul(this.dirX, 14)) | 0;
-      let originY = (this.camY - Math.imul(this.dirY, 14)) | 0;
+      var stepX = divTrunc(this.dirX, 3);
+      var stepY = divTrunc(this.dirY, 3);
+      var originX = (this.camX - Math.imul(this.dirX, 14)) | 0;
+      var originY = (this.camY - Math.imul(this.dirY, 14)) | 0;
 
-      const camMx = (originX >>> 16) & 511;
-      const camMy = (originY >>> 16) & 511;
-      const camH = this.voxelMap[(camMy << 9) | camMx] & 0xFF;
-      const elev = Math.min(ELEV_LEVELS - 1, camH >>> 1);
-      const projBase = elev * DEPTH_STEPS * HEIGHT_LEVELS;
+      var camMx = (originX >>> 16) & 511;
+      var camMy = (originY >>> 16) & 511;
+      var camH = this.voxelMap[(camMy << 9) | camMx] & 0xFF;
+      var elev = Math.min(ELEV_LEVELS - 1, camH >>> 1);
+      var projBase = elev * DEPTH_STEPS * HEIGHT_LEVELS;
 
-      const vmap = this.voxelMap;
-      const pt = this.projTable;
-      const dith = this.ditherTable;
-      const dithMax = dith.length - 1;
-      const rdxArr = this.rayDx;
-      const rdyArr = this.rayDy;
+      var vmap = this.voxelMap;
+      var pt = this.projTable;
+      var dith = this.ditherTable;
+      var dithMax = dith.length - 1;
+      var rdxArr = this.rayDx;
+      var rdyArr = this.rayDy;
 
-      for (let col = 0; col < COLS; col++) {
-        let horizonY = SRC_H;
-        let rx = originX;
-        let ry = originY;
-        const rdx = rdxArr[col];
-        const rdy = rdyArr[col];
+      for (var col = 0; col < COLS; col++) {
+        var horizonY = SRC_H;
+        var rx = originX;
+        var ry = originY;
+        var rdx = rdxArr[col];
+        var rdy = rdyArr[col];
 
-        for (let step = 0; step < DEPTH_STEPS; step++) {
+        for (var step = 0; step < DEPTH_STEPS; step++) {
           rx = (rx + rdx) | 0;
           ry = (ry + rdy) | 0;
-          const mx = (rx >>> 16) & 511;
-          const my = (ry >>> 16) & 511;
-          const sample = vmap[(my << 9) | mx];
-          const h = sample & 0x3F;
-          const sy = pt[projBase + step * HEIGHT_LEVELS + h];
+          var mx = (rx >>> 16) & 511;
+          var my = (ry >>> 16) & 511;
+          var sample = vmap[(my << 9) | mx];
+          var h = sample & 0x3F;
+          var sy = pt[projBase + step * HEIGHT_LEVELS + h];
 
           if (sy === 0) break;
           if (sy < horizonY) {
-            let dithIdx = sample < dithMax ? sample : dithMax;
-            for (let y = sy; y < horizonY; y++) {
+            var dithIdx = sample < dithMax ? sample : dithMax;
+            for (var y = sy; y < horizonY; y++) {
               plane[y * COLS + col] = dith[dithIdx];
               if (dithIdx < dithMax) dithIdx++;
             }
@@ -2025,42 +2025,42 @@
     /** Renders the `$04:3A..$04:3F` glitch-collapse transition over Part 1's buffer. */
     renderGlitch(p1, outFb, width, height) {
       outFb.fill(BLACK_ABGR, 0, width * height);
-      const winIdx = Math.min(this.glitchVbl, GLITCH_WINDOWS.length - 1);
-      const win = GLITCH_WINDOWS[winIdx];
-      const winY0 = win[0];
-      const winY1 = win[1];
+      var winIdx = Math.min(this.glitchVbl, GLITCH_WINDOWS.length - 1);
+      var win = GLITCH_WINDOWS[winIdx];
+      var winY0 = win[0];
+      var winY1 = win[1];
 
-      const front = p1.bgBufs[p1.frontIdx];
-      const pal = p1.palette64;
-      const lineRgb = this.lineRgb;
-      const stepFp = ((SRC_W << 16) / (width || 1)) >>> 0;
+      var front = p1.bgBufs[p1.frontIdx];
+      var pal = p1.palette64;
+      var lineRgb = this.lineRgb;
+      var stepFp = ((SRC_W << 16) / (width || 1)) >>> 0;
 
-      let yPal = winY0;
+      var yPal = winY0;
       while (yPal < winY1) {
-        const sliceH = (this._nextRand() & 0x0F) + 1;
-        const srcRowBase = this._nextRand() % 0x68;
-        const byteJitter = this._nextRand() & 2;
+        var sliceH = (this._nextRand() & 0x0F) + 1;
+        var srcRowBase = this._nextRand() % 0x68;
+        var byteJitter = this._nextRand() & 2;
 
-        for (let dyS = 0; dyS < sliceH && yPal + dyS < winY1; dyS++) {
-          const palLine = yPal + dyS;
+        for (var dyS = 0; dyS < sliceH && yPal + dyS < winY1; dyS++) {
+          var palLine = yPal + dyS;
           if (palLine < 0x2C) continue;
-          const amY = palLine - 0x2C;
+          var amY = palLine - 0x2C;
           if (amY >= SRC_H) continue;
 
-          const sy = (srcRowBase + dyS) % PART01_SRC_H;
-          const half0Row = sy * 176 + byteJitter;
-          const half1Row = 0x5D80 + half0Row;
+          var sy = (srcRowBase + dyS) % PART01_SRC_H;
+          var half0Row = sy * 176 + byteJitter;
+          var half1Row = 0x5D80 + half0Row;
 
-          let x = 0;
-          for (let bx = 0; bx < 88; bx++) {
-            const o0 = Math.min(half0Row + bx, 0x5D80 - 89);
-            const o1 = Math.min(half1Row + bx, front.length - 89);
-            const p0 = front[o0];
-            const p1b = front[o0 + 88];
-            const p2 = front[o1];
-            const p3 = front[o1 + 88];
-            for (let shift = 7; shift >= 0; shift--) {
-              const idx =
+          var x = 0;
+          for (var bx = 0; bx < 88; bx++) {
+            var o0 = Math.min(half0Row + bx, 0x5D80 - 89);
+            var o1 = Math.min(half1Row + bx, front.length - 89);
+            var p0 = front[o0];
+            var p1b = front[o0 + 88];
+            var p2 = front[o1];
+            var p3 = front[o1 + 88];
+            for (var shift = 7; shift >= 0; shift--) {
+              var idx =
                 ((p0 >>> shift) & 1) |
                 (((p1b >>> shift) & 1) << 1) |
                 (((p2 >>> shift) & 1) << 2) |
@@ -2069,45 +2069,45 @@
             }
           }
 
-          const dstY0 = ((amY * height) / SRC_H) | 0;
-          const dstY1 = Math.min(height, Math.max(dstY0 + 1, (((amY + 1) * height) / SRC_H) | 0));
-          for (let dy = dstY0; dy < dstY1; dy++) {
-            const base = dy * width;
-            let sxFp = 0;
-            for (let dx = 0; dx < width; dx++) {
+          var dstY0 = ((amY * height) / SRC_H) | 0;
+          var dstY1 = Math.min(height, Math.max(dstY0 + 1, (((amY + 1) * height) / SRC_H) | 0));
+          for (var dy = dstY0; dy < dstY1; dy++) {
+            var base = dy * width;
+            var sxFp = 0;
+            for (var dx = 0; dx < width; dx++) {
               outFb[base + dx] = lineRgb[sxFp >>> 16];
               sxFp = (sxFp + stepFp) >>> 0;
             }
           }
         }
 
-        const gapH = (this._nextRand() & 0x0F) + 1;
+        var gapH = (this._nextRand() & 0x0F) + 1;
         yPal += sliceH + gapH;
       }
     }
 
     /** Renders the active 640×256 PAL crop (`x = 64..703` of 704px) + Andromeda logo. */
     renderVoxel(outFb, width, height) {
-      const skyCol = this.livePal[31];
-      const voxelCol = this.livePal[0];
-      const pal = this.livePal;
-      const plane = this.voxelPlane;
-      const logo = this.logoPixels;
-      const lineRgb = this.lineRgb;
-      const stepFp = ((ACTIVE_W << 16) / (width || 1)) >>> 0;
+      var skyCol = this.livePal[31];
+      var voxelCol = this.livePal[0];
+      var pal = this.livePal;
+      var plane = this.voxelPlane;
+      var logo = this.logoPixels;
+      var lineRgb = this.lineRgb;
+      var stepFp = ((ACTIVE_W << 16) / (width || 1)) >>> 0;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const planeOff = sy * COLS;
-        const inLogoY = sy < LOGO_H;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var planeOff = sy * COLS;
+        var inLogoY = sy < LOGO_H;
 
-        let x = 0;
-        for (let bx = 0; bx < COLS; bx++) {
-          const vbyte = plane[planeOff + bx];
+        var x = 0;
+        for (var bx = 0; bx < COLS; bx++) {
+          var vbyte = plane[planeOff + bx];
           if (inLogoY && bx >= LOGO_X_BYTE && bx < LOGO_X_BYTE + LOGO_W_BYTES) {
-            const lOff = sy * LOGO_W + (bx - LOGO_X_BYTE) * 8;
-            for (let bitI = 0; bitI < 8; bitI++) {
-              const lcol = logo[lOff + bitI];
+            var lOff = sy * LOGO_W + (bx - LOGO_X_BYTE) * 8;
+            for (var bitI = 0; bitI < 8; bitI++) {
+              var lcol = logo[lOff + bitI];
               if (lcol !== 0) {
                 lineRgb[x++] = pal[lcol];
               } else {
@@ -2115,15 +2115,15 @@
               }
             }
           } else {
-            for (let shift = 7; shift >= 0; shift--) {
+            for (var shift = 7; shift >= 0; shift--) {
               lineRgb[x++] = ((vbyte >>> shift) & 1) !== 0 ? voxelCol : skyCol;
             }
           }
         }
 
-        const dstBase = dy * width;
-        let sxFp = (ACTIVE_X0 << 16) >>> 0;
-        for (let dx = 0; dx < width; dx++) {
+        var dstBase = dy * width;
+        var sxFp = (ACTIVE_X0 << 16) >>> 0;
+        for (var dx = 0; dx < width; dx++) {
           outFb[dstBase + dx] = lineRgb[sxFp >>> 16];
           sxFp = (sxFp + stepFp) >>> 0;
         }
@@ -2165,17 +2165,17 @@
    *      `$0921`, `$D1A9`) scaled from `±0` to `±32` LoRes pixels!
    */
 
-  const SRC_W = 320;
-  const SRC_H = 256;
+  var SRC_W = 320;
+  var SRC_H = 256;
 
   class Part03Title {
     /** @param {Record<string, Uint8Array>} assets */
     constructor(assets) {
       this.pixels = assets['part03_title_pixels.bin'];
 
-      const palBytes = assets['part03_palette.bin'];
+      var palBytes = assets['part03_palette.bin'];
       this.targetPalRgb = new Uint32Array(256);
-      for (let i = 0; i < 256; i++) {
+      for (var i = 0; i < 256; i++) {
         this.targetPalRgb[i] = readU32LE(palBytes, i * 4);
       }
 
@@ -2209,16 +2209,16 @@
     }
 
     _updateShatterLines() {
-      const amp = 64 - this.fadeOut;
-      let d0 = this.prng[0];
-      let d1 = this.prng[1];
-      let d2 = this.prng[2];
+      var amp = 64 - this.fadeOut;
+      var d0 = this.prng[0];
+      var d1 = this.prng[1];
+      var d2 = this.prng[2];
 
-      for (let y = 0; y < SRC_H; y++) {
-        const raw = (d0 & 0x3F) - 32;
+      for (var y = 0; y < SRC_H; y++) {
+        var raw = (d0 & 0x3F) - 32;
         this.lineShift[y] = (raw * amp) >> 6;
 
-        let s = d1 + d0; d1 = s & 0xFFFF; let x = s >>> 16;
+        var s = d1 + d0; d1 = s & 0xFFFF; var x = s >>> 16;
         s = d2 + d1 + x; d2 = s & 0xFFFF; x = s >>> 16;
         s = d0 + d2 + x; d0 = s & 0xFFFF;
       }
@@ -2229,39 +2229,39 @@
     }
 
     _applyFade(baseChannel, tIn) {
-      const t = tIn > 64 ? 64 : tIn;
-      const target = this.targetPalRgb;
-      const live = this.livePal;
-      for (let i = 0; i < 256; i++) {
-        const c = target[i];
-        const tr = (c >>> 16) & 0xFF;
-        const tg = (c >>> 8) & 0xFF;
-        const tb = c & 0xFF;
-        const r = clamp((((tr - baseChannel) * t) >> 6) + baseChannel, 0, 255);
-        const g = clamp((((tg - baseChannel) * t) >> 6) + baseChannel, 0, 255);
-        const b = clamp((((tb - baseChannel) * t) >> 6) + baseChannel, 0, 255);
+      var t = tIn > 64 ? 64 : tIn;
+      var target = this.targetPalRgb;
+      var live = this.livePal;
+      for (var i = 0; i < 256; i++) {
+        var c = target[i];
+        var tr = (c >>> 16) & 0xFF;
+        var tg = (c >>> 8) & 0xFF;
+        var tb = c & 0xFF;
+        var r = clamp((((tr - baseChannel) * t) >> 6) + baseChannel, 0, 255);
+        var g = clamp((((tg - baseChannel) * t) >> 6) + baseChannel, 0, 255);
+        var b = clamp((((tb - baseChannel) * t) >> 6) + baseChannel, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
     }
 
     render(outFb, width, height) {
-      const pixels = this.pixels;
-      const pal = this.livePal;
-      const bgCol = pal[0];
-      const lineRgb = this.lineRgb;
-      const stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
+      var pixels = this.pixels;
+      var pal = this.livePal;
+      var bgCol = pal[0];
+      var lineRgb = this.lineRgb;
+      var stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const rowOff = sy * SRC_W;
-        const shift = this.lineShift[sy];
-        for (let sx = 0; sx < SRC_W; sx++) {
-          const srcX = sx - shift;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var rowOff = sy * SRC_W;
+        var shift = this.lineShift[sy];
+        for (var sx = 0; sx < SRC_W; sx++) {
+          var srcX = sx - shift;
           lineRgb[sx] = (srcX >= 0 && srcX < SRC_W) ? pal[pixels[rowOff + srcX]] : bgCol;
         }
-        const dstBase = dy * width;
-        let sxFp = 0;
-        for (let dx = 0; dx < width; dx++) {
+        var dstBase = dy * width;
+        var sxFp = 0;
+        for (var dx = 0; dx < width; dx++) {
           outFb[dstBase + dx] = lineRgb[sxFp >>> 16];
           sxFp = (sxFp + stepX) >>> 0;
         }
@@ -2316,16 +2316,16 @@
    *        causes a 4-frame ghost flash right before Part 5 starts!
    */
 
-  const SRC_W = 320;
-  const SRC_H = 256;
-  const SPH_W = 208;
-  const SPH_H = 200;
-  const SPH_CX = 100;
-  const SPH_CY = 100;
-  const SPH_R2 = 10000;
+  var SRC_W = 320;
+  var SRC_H = 256;
+  var SPH_W = 208;
+  var SPH_H = 200;
+  var SPH_CX = 100;
+  var SPH_CY = 100;
+  var SPH_R2 = 10000;
 
   function inRingBand(h) {
-    const ah = h < 0 ? -h : h;
+    var ah = h < 0 ? -h : h;
     return ah >= 85 || (ah >= 48 && ah <= 63) || (ah >= 11 && ah <= 26);
   }
 
@@ -2335,24 +2335,24 @@
       this.bgPixels = assets['part04_bg.bin'];
       this.sphereShade = assets['part04_sphere_shade.bin'];
 
-      const palBytes = assets['part04_palette.bin'];
+      var palBytes = assets['part04_palette.bin'];
       this.frontPal = new Uint32Array(16);
-      for (let i = 0; i < 16; i++) {
+      for (var i = 0; i < 16; i++) {
         this.frontPal[i] = xrgbToAbgr(readU32LE(palBytes, i * 4));
       }
       this.backRingCol = xrgbToAbgr(readU32LE(palBytes, 16 * 4));
       this.bgTargetRgb = new Uint32Array(4);
-      for (let i = 0; i < 4; i++) {
+      for (var i = 0; i < 4; i++) {
         this.bgTargetRgb[i] = readU32LE(palBytes, (17 + i) * 4);
       }
 
       // Precompute exact hemisphere Z table (`-1` outside circle)
       this.dzLut = new Int8Array(SPH_W * SPH_H);
-      for (let sy = 0; sy < SPH_H; sy++) {
-        const dy = sy - SPH_CY;
-        for (let sx = 0; sx < SPH_W; sx++) {
-          const dx = sx - SPH_CX;
-          const r2 = dx * dx + dy * dy;
+      for (var sy = 0; sy < SPH_H; sy++) {
+        var dy = sy - SPH_CY;
+        for (var sx = 0; sx < SPH_W; sx++) {
+          var dx = sx - SPH_CX;
+          var r2 = dx * dx + dy * dy;
           this.dzLut[sy * SPH_W + sx] = r2 <= SPH_R2 ? isqrt(SPH_R2 - r2) : -1;
         }
       }
@@ -2382,8 +2382,8 @@
       this.canvas.fill(packAbgr(0, 0, 0));
       this._updateBgFade();
 
-      const initAx = this._computeRotationAxis();
-      for (let i = 0; i < 4; i++) {
+      var initAx = this._computeRotationAxis();
+      for (var i = 0; i < 4; i++) {
         this.axisRing[i][0] = initAx[0];
         this.axisRing[i][1] = initAx[1];
         this.axisRing[i][2] = initAx[2];
@@ -2404,7 +2404,7 @@
       // 2. Exact `0x00bc..0x00c0` Copper display snapshot
       this.dispX = this.xD2;
       this.dispY = this.yRaw;
-      const rdIdx = (this.axisWr + 1) & 3;
+      var rdIdx = (this.axisWr + 1) & 3;
       this.axisX = this.axisRing[rdIdx][0];
       this.axisY = this.axisRing[rdIdx][1];
       this.axisZ = this.axisRing[rdIdx][2];
@@ -2414,7 +2414,7 @@
       this.xD1 = this.xRaw;
 
       // 4. Write next rotated axis into 4-buffer ring
-      const nextAx = this._computeRotationAxis();
+      var nextAx = this._computeRotationAxis();
       this.axisRing[this.axisWr][0] = nextAx[0];
       this.axisRing[this.axisWr][1] = nextAx[1];
       this.axisRing[this.axisWr][2] = nextAx[2];
@@ -2424,8 +2424,8 @@
       this.angZ = (this.angZ + 0x06) & 0xFFFF;
 
       // 5. Exact parabolic bounce (`010e..0192`)
-      const t = this.bounceT;
-      const T = this.bouncePeriod;
+      var t = this.bounceT;
+      var T = this.bouncePeriod;
       this.yRaw = (((t * t - T * T) * this.bounceAmp) >> 9) + 0x0104;
 
       this.bounceAmp--;
@@ -2451,71 +2451,71 @@
     }
 
     _updateBgFade() {
-      const t = this.fadeVbl < 50 ? this.fadeVbl : 50;
-      for (let i = 0; i < 4; i++) {
-        const c = this.bgTargetRgb[i];
-        const r = divTrunc(((c >>> 16) & 0xFF) * t, 50);
-        const g = divTrunc(((c >>> 8) & 0xFF) * t, 50);
-        const b = divTrunc((c & 0xFF) * t, 50);
+      var t = this.fadeVbl < 50 ? this.fadeVbl : 50;
+      for (var i = 0; i < 4; i++) {
+        var c = this.bgTargetRgb[i];
+        var r = divTrunc(((c >>> 16) & 0xFF) * t, 50);
+        var g = divTrunc(((c >>> 8) & 0xFF) * t, 50);
+        var b = divTrunc((c & 0xFF) * t, 50);
         this.bgPal[i] = packAbgr(r, g, b);
       }
     }
 
     _computeRotationAxis() {
-      const a = (this.angX & 0xFFE) >>> 1;
-      const b = (this.angY & 0xFFE) >>> 1;
-      const c = (this.angZ & 0xFFE) >>> 1;
+      var a = (this.angX & 0xFFE) >>> 1;
+      var b = (this.angY & 0xFFE) >>> 1;
+      var c = (this.angZ & 0xFFE) >>> 1;
 
-      const a3 = a - b, a4 = a + c, a5 = a - c;
-      const d0 = a + b;
-      const d3 = a - b + c, d4 = a + b + c, d5 = a + b - c, d6 = a - b - c;
+      var a3 = a - b, a4 = a + c, a5 = a - c;
+      var d0 = a + b;
+      var d3 = a - b + c, d4 = a + b + c, d5 = a + b - c, d6 = a - b - c;
 
-      const ax = (((sinQ8(d4) + sinQ8(d5) - sinQ8(d3) - sinQ8(d6)) >> 1) + cosQ8(a5) - cosQ8(a4)) >> 1;
-      const ay = (((cosQ8(d4) - cosQ8(d5) - cosQ8(d3) + cosQ8(d6)) >> 1) + sinQ8(a4) + sinQ8(a5)) >> 1;
-      const az = (cosQ8(d0) + cosQ8(a3)) >> 1;
+      var ax = (((sinQ8(d4) + sinQ8(d5) - sinQ8(d3) - sinQ8(d6)) >> 1) + cosQ8(a5) - cosQ8(a4)) >> 1;
+      var ay = (((cosQ8(d4) - cosQ8(d5) - cosQ8(d3) + cosQ8(d6)) >> 1) + sinQ8(a4) + sinQ8(a5)) >> 1;
+      var az = (cosQ8(d0) + cosQ8(a3)) >> 1;
       return [ax, ay, az];
     }
 
     render(outFb, width, height) {
-      const canvas = this.canvas;
-      const bgPx = this.bgPixels;
-      const bgPal = this.bgPal;
-      for (let i = 0; i < SRC_W * SRC_H; i++) {
+      var canvas = this.canvas;
+      var bgPx = this.bgPixels;
+      var bgPal = this.bgPal;
+      for (var i = 0; i < SRC_W * SRC_H; i++) {
         canvas[i] = bgPal[bgPx[i]];
       }
 
-      const leftX = this.dispX - 0x02E3;
-      const topY = this.dispY - 100;
-      const ax = this.axisX;
-      const ay = this.axisY;
-      const az = this.axisZ;
-      const dzLut = this.dzLut;
-      const shadeArr = this.sphereShade;
-      const frontPal = this.frontPal;
-      const backCol = this.backRingCol;
+      var leftX = this.dispX - 0x02E3;
+      var topY = this.dispY - 100;
+      var ax = this.axisX;
+      var ay = this.axisY;
+      var az = this.axisZ;
+      var dzLut = this.dzLut;
+      var shadeArr = this.sphereShade;
+      var frontPal = this.frontPal;
+      var backCol = this.backRingCol;
 
-      const syStart = topY < 0 ? Math.min(SPH_H, -topY) : 0;
-      const syEnd = topY + SPH_H > SRC_H ? Math.max(0, SRC_H - topY) : SPH_H;
+      var syStart = topY < 0 ? Math.min(SPH_H, -topY) : 0;
+      var syEnd = topY + SPH_H > SRC_H ? Math.max(0, SRC_H - topY) : SPH_H;
 
-      for (let sy = syStart; sy < syEnd; sy++) {
-        const dstRow = (topY + sy) * SRC_W;
-        const yTerm = (sy - SPH_CY) * ay;
-        const lutRow = sy * SPH_W;
+      for (var sy = syStart; sy < syEnd; sy++) {
+        var dstRow = (topY + sy) * SRC_W;
+        var yTerm = (sy - SPH_CY) * ay;
+        var lutRow = sy * SPH_W;
 
-        for (let sx = 0; sx < SPH_W; sx++) {
-          const dz = dzLut[lutRow + sx];
+        for (var sx = 0; sx < SPH_W; sx++) {
+          var dz = dzLut[lutRow + sx];
           if (dz < 0) continue;
-          const screenX = leftX + sx;
+          var screenX = leftX + sx;
           if (screenX < 0 || screenX >= SRC_W) continue;
 
-          const xyDot = (sx - SPH_CX) * ax + yTerm;
-          const zTerm = dz * az;
-          const hFront = (xyDot - zTerm) >> 8;
+          var xyDot = (sx - SPH_CX) * ax + yTerm;
+          var zTerm = dz * az;
+          var hFront = (xyDot - zTerm) >> 8;
           if (inRingBand(hFront)) {
-            const sh = shadeArr[lutRow + sx];
+            var sh = shadeArr[lutRow + sx];
             canvas[dstRow + screenX] = sh > 0 ? frontPal[sh] : backCol;
           } else {
-            const hBack = (xyDot + zTerm) >> 8;
+            var hBack = (xyDot + zTerm) >> 8;
             if (inRingBand(hBack)) {
               canvas[dstRow + screenX] = backCol;
             }
@@ -2523,13 +2523,13 @@
         }
       }
 
-      const stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const srcBase = sy * SRC_W;
-        const dstBase = dy * width;
-        let sxFp = 0;
-        for (let dx = 0; dx < width; dx++) {
+      var stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var srcBase = sy * SRC_W;
+        var dstBase = dy * width;
+        var sxFp = 0;
+        for (var dx = 0; dx < width; dx++) {
           outFb[dstBase + dx] = canvas[srcBase + (sxFp >>> 16)];
           sxFp = (sxFp + stepX) >>> 0;
         }
@@ -2580,23 +2580,23 @@
    *      center flash right at the `$0A:00` music handoff!
    */
 
-  const SRC_W = 320;
-  const HIRES_W = 640;
-  const SRC_H = 256;
-  const SPR_W = 192;
-  const SPR_H = 32;
+  var SRC_W = 320;
+  var HIRES_W = 640;
+  var SRC_H = 256;
+  var SPR_W = 192;
+  var SPR_H = 32;
 
-  const PULSE_CURVE = new Uint8Array([
+  var PULSE_CURVE = new Uint8Array([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
   ]);
 
-  const LIGHT_SPLINE = [
+  var LIGHT_SPLINE = [
     [[188, 128], [188, 108], [68, 108], [68, 128]],
     [[68, 128], [68, 148], [188, 148], [188, 128]],
   ];
 
-  const POS_SPLINE = [
+  var POS_SPLINE = [
     // Mesh 1 (Gouraud Torus)
     [[0, 0], [0, 0], [110, 356], [130, 256]],
     [[130, 256], [150, 156], [130, 256], [130, 256]],
@@ -2611,27 +2611,27 @@
   ];
 
   function loadVerts(bytes, count) {
-    const out = new Int16Array(count * 3);
-    for (let i = 0; i < count * 3; i++) {
+    var out = new Int16Array(count * 3);
+    for (var i = 0; i < count * 3; i++) {
       out[i] = readI16LE(bytes, i * 2);
     }
     return out;
   }
 
   function loadFaces(bytes, count) {
-    const out = new Uint16Array(count * 3);
-    for (let i = 0; i < count * 3; i++) {
+    var out = new Uint16Array(count * 3);
+    for (var i = 0; i < count * 3; i++) {
       out[i] = readU16LE(bytes, i * 2);
     }
     return out;
   }
 
   function evalHermite1D(p0, p1, p2, p3, step) {
-    const u = step / 128.0;
-    const m0 = (p1 - p0) * 4.0;
-    const m1 = (p3 - p2) * 4.0;
-    const c3 = 2.0 * (p0 - p3) + m0 + m1;
-    const c2 = 3.0 * (p3 - p0) - 2.0 * m0 - m1;
+    var u = step / 128.0;
+    var m0 = (p1 - p0) * 4.0;
+    var m1 = (p3 - p2) * 4.0;
+    var c3 = 2.0 * (p0 - p3) + m0 + m1;
+    var c2 = 3.0 * (p3 - p0) - 2.0 * m0 - m1;
     return Math.round(((c3 * u + c2) * u + m0) * u + p0) | 0;
   }
 
@@ -2646,17 +2646,17 @@
       this.m2Verts = loadVerts(assets['part05_mesh2_verts.bin'], 233);
       this.m2Faces = loadFaces(assets['part05_mesh2_faces.bin'], 463);
 
-      const palBytes = assets['part05_palette.bin'];
+      var palBytes = assets['part05_palette.bin'];
       this.targetPalRgb = new Uint32Array(38);
       this.pulseFlashRgb = new Uint32Array(38);
-      for (let i = 0; i < 38; i++) {
-        const c = readU32LE(palBytes, i * 4);
+      for (var i = 0; i < 38; i++) {
+        var c = readU32LE(palBytes, i * 4);
         this.targetPalRgb[i] = c;
-        const r = (c >>> 16) & 0xFF;
-        const g = (c >>> 8) & 0xFF;
-        const b = c & 0xFF;
-        const luma = divTrunc(r * 60, 100) + divTrunc(g * 30, 100) + divTrunc(b * 10, 100);
-        const inv = clamp(256 - luma, 0, 255);
+        var r = (c >>> 16) & 0xFF;
+        var g = (c >>> 8) & 0xFF;
+        var b = c & 0xFF;
+        var luma = divTrunc(r * 60, 100) + divTrunc(g * 30, 100) + divTrunc(b * 10, 100);
+        var inv = clamp(256 - luma, 0, 255);
         this.pulseFlashRgb[i] = (inv << 16) | (inv << 8) | inv;
       }
 
@@ -2698,9 +2698,9 @@
     }
 
     _nextRand() {
-      const p = this.prng;
-      let r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3], r4 = p[4];
-      let s = r1 + r0; r1 = s & 0xFFFF; let x = s >>> 16;
+      var p = this.prng;
+      var r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3], r4 = p[4];
+      var s = r1 + r0; r1 = s & 0xFFFF; var x = s >>> 16;
       s = r2 + r1 + x; r2 = s & 0xFFFF; x = s >>> 16;
       s = r3 + r2 + x; r3 = s & 0xFFFF; x = s >>> 16;
       s = r4 + r3 + x; r4 = s & 0xFFFF; x = s >>> 16;
@@ -2713,24 +2713,24 @@
       // 1. Exact split 50Hz VBL (+12/+6) + main-loop (+9/+15) rotation cadence
       this.ang0 = (this.ang0 + 12) & 0xFFFF;
       this.ang1 = (this.ang1 + 6) & 0xFFFF;
-      const mainCadence = this.useMesh2 ? 8 : 5;
+      var mainCadence = this.useMesh2 ? 8 : 5;
       if ((this.vblTick % mainCadence) === 0) {
         this.ang0 = (this.ang0 + 9) & 0xFFFF;
         this.ang1 = (this.ang1 + 15) & 0xFFFF;
       }
 
       // 2. Orbiting point-light Hermite spline (`02f4..03f4`)
-      const lSeg = LIGHT_SPLINE[((this.vblTick >>> 7) % LIGHT_SPLINE.length)];
-      const lStep = this.vblTick & 127;
+      var lSeg = LIGHT_SPLINE[((this.vblTick >>> 7) % LIGHT_SPLINE.length)];
+      var lStep = this.vblTick & 127;
       this.lightX = evalHermite1D(lSeg[0][0], lSeg[1][0], lSeg[2][0], lSeg[3][0], lStep) - 128;
       this.lightY = evalHermite1D(lSeg[0][1], lSeg[1][1], lSeg[2][1], lSeg[3][1], lStep) - 128;
 
       // 3. Object flight spline + automatic Mesh 1 -> Mesh 2 swap (`5966..5a74`)
-      const pTick = this.vblTick % (POS_SPLINE.length * 128);
-      const pSegIdx = pTick >>> 7;
-      const pStep = pTick & 127;
+      var pTick = this.vblTick % (POS_SPLINE.length * 128);
+      var pSegIdx = pTick >>> 7;
+      var pStep = pTick & 127;
       this.useMesh2 = pSegIdx >= 4;
-      const pSeg = POS_SPLINE[pSegIdx];
+      var pSeg = POS_SPLINE[pSegIdx];
       this.objCx = (evalHermite1D(pSeg[0][0], pSeg[1][0], pSeg[2][0], pSeg[3][0], pStep) - 130) + 160;
       this.objCy = (evalHermite1D(pSeg[0][1], pSeg[1][1], pSeg[2][1], pSeg[3][1], pStep) - 256) + 128;
 
@@ -2751,59 +2751,59 @@
     }
 
     _updatePalette() {
-      const t = PULSE_CURVE[this.pulseIdx];
-      const dst = this.targetPalRgb;
-      const src = this.pulseFlashRgb;
-      const live = this.livePal;
-      for (let i = 0; i < 38; i++) {
-        const d = dst[i], s = src[i];
-        const dr = (d >>> 16) & 0xFF, dg = (d >>> 8) & 0xFF, db = d & 0xFF;
-        const sr = (s >>> 16) & 0xFF, sg = (s >>> 8) & 0xFF, sb = s & 0xFF;
-        const r = clamp((((dr - sr) * t) >> 4) + sr, 0, 255);
-        const g = clamp((((dg - sg) * t) >> 4) + sg, 0, 255);
-        const b = clamp((((db - sb) * t) >> 4) + sb, 0, 255);
+      var t = PULSE_CURVE[this.pulseIdx];
+      var dst = this.targetPalRgb;
+      var src = this.pulseFlashRgb;
+      var live = this.livePal;
+      for (var i = 0; i < 38; i++) {
+        var d = dst[i], s = src[i];
+        var dr = (d >>> 16) & 0xFF, dg = (d >>> 8) & 0xFF, db = d & 0xFF;
+        var sr = (s >>> 16) & 0xFF, sg = (s >>> 8) & 0xFF, sb = s & 0xFF;
+        var r = clamp((((dr - sr) * t) >> 4) + sr, 0, 255);
+        var g = clamp((((dg - sg) * t) >> 4) + sg, 0, 255);
+        var b = clamp((((db - sb) * t) >> 4) + sb, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
     }
 
     render(outFb, width, height) {
-      const canvas = this.canvas;
-      const bgPx = this.bgPixels;
-      const pal = this.livePal;
-      for (let i = 0; i < SRC_W * SRC_H; i++) {
+      var canvas = this.canvas;
+      var bgPx = this.bgPixels;
+      var pal = this.livePal;
+      for (var i = 0; i < SRC_W * SRC_H; i++) {
         canvas[i] = pal[bgPx[i]];
       }
 
-      const verts = this.useMesh2 ? this.m2Verts : this.m1Verts;
-      const faces = this.useMesh2 ? this.m2Faces : this.m1Faces;
-      const nVerts = this.useMesh2 ? 233 : 120;
-      const nFaces = this.useMesh2 ? 463 : 240;
+      var verts = this.useMesh2 ? this.m2Verts : this.m1Verts;
+      var faces = this.useMesh2 ? this.m2Faces : this.m1Faces;
+      var nVerts = this.useMesh2 ? 233 : 120;
+      var nFaces = this.useMesh2 ? 463 : 240;
 
-      const a0Idx = (this.ang0 & 0xFFE) >>> 1;
-      const a1Idx = (this.ang1 & 0xFFE) >>> 1;
-      const s0 = sinQ8(a0Idx), c0 = cosQ8(a0Idx);
-      const s1 = sinQ8(a1Idx), c1 = cosQ8(a1Idx);
-      const lx = this.lightX, ly = this.lightY;
-      const cx = this.objCx, cy = this.objCy;
+      var a0Idx = (this.ang0 & 0xFFE) >>> 1;
+      var a1Idx = (this.ang1 & 0xFFE) >>> 1;
+      var s0 = sinQ8(a0Idx), c0 = cosQ8(a0Idx);
+      var s1 = sinQ8(a1Idx), c1 = cosQ8(a1Idx);
+      var lx = this.lightX, ly = this.lightY;
+      var cx = this.objCx, cy = this.objCy;
 
-      const pSx = this.projSx, pSy = this.projSy, pZ = this.projZ, pSh = this.projShade;
+      var pSx = this.projSx, pSy = this.projSy, pZ = this.projZ, pSh = this.projShade;
 
-      for (let i = 0; i < nVerts; i++) {
-        const vx = verts[i * 3];
-        const vy = verts[i * 3 + 1];
-        const vz = verts[i * 3 + 2];
+      for (var i = 0; i < nVerts; i++) {
+        var vx = verts[i * 3];
+        var vy = verts[i * 3 + 1];
+        var vz = verts[i * 3 + 2];
 
-        const rx = (c0 * vx - s0 * vy) >> 8;
-        const ty = (s0 * vx + c0 * vy) >> 8;
-        const rz = (c1 * vz - s1 * ty) >> 8;
-        const ry = (c1 * ty + s1 * vz) >> 8;
+        var rx = (c0 * vx - s0 * vy) >> 8;
+        var ty = (s0 * vx + c0 * vy) >> 8;
+        var rz = (c1 * vz - s1 * ty) >> 8;
+        var ry = (c1 * ty + s1 * vz) >> 8;
 
-        const d1x = rx - lx, d1y = ry - ly, d1z = rz;
-        const l1 = Math.max(0, 31 - ((d1x * d1x + d1y * d1y + d1z * d1z) >> 8));
-        const d2x = rx, d2y = ry - lx, d2z = rz - ly;
-        const l2 = Math.max(0, 31 - ((d2x * d2x + d2y * d2y + d2z * d2z) >> 8));
+        var d1x = rx - lx, d1y = ry - ly, d1z = rz;
+        var l1 = Math.max(0, 31 - ((d1x * d1x + d1y * d1y + d1z * d1z) >> 8));
+        var d2x = rx, d2y = ry - lx, d2z = rz - ly;
+        var l2 = Math.max(0, 31 - ((d2x * d2x + d2y * d2y + d2z * d2z) >> 8));
 
-        const zProj = rz + 400 > 32 ? rz + 400 : 32;
+        var zProj = rz + 400 > 32 ? rz + 400 : 32;
         pSx[i] = divTrunc(rx * 400, zProj) + cx;
         pSy[i] = divTrunc(ry * 400, zProj) + cy;
         pZ[i] = rz;
@@ -2811,12 +2811,12 @@
       }
 
       // Backface cull & gather visible faces
-      let visCount = 0;
-      const visIdx = this.visIdx;
-      const visZ = this.visZ;
-      for (let f = 0; f < nFaces; f++) {
-        const i0 = faces[f * 3], i1 = faces[f * 3 + 1], i2 = faces[f * 3 + 2];
-        const cross = (pSx[i1] - pSx[i0]) * (pSy[i2] - pSy[i0]) - (pSy[i1] - pSy[i0]) * (pSx[i2] - pSx[i0]);
+      var visCount = 0;
+      var visIdx = this.visIdx;
+      var visZ = this.visZ;
+      for (var f = 0; f < nFaces; f++) {
+        var i0 = faces[f * 3], i1 = faces[f * 3 + 1], i2 = faces[f * 3 + 2];
+        var cross = (pSx[i1] - pSx[i0]) * (pSy[i2] - pSy[i0]) - (pSy[i1] - pSy[i0]) * (pSx[i2] - pSx[i0]);
         if (cross <= 0) continue;
         visIdx[visCount] = f;
         visZ[visCount] = (pZ[i0] * 2 + pZ[i1] + pZ[i2]) >> 2;
@@ -2824,10 +2824,10 @@
       }
 
       // Insertion sort back-to-front (descending z_key, zero allocation, fast for <= 250 visible tris)
-      for (let i = 1; i < visCount; i++) {
-        const ki = visIdx[i];
-        const kz = visZ[i];
-        let j = i - 1;
+      for (var i = 1; i < visCount; i++) {
+        var ki = visIdx[i];
+        var kz = visZ[i];
+        var j = i - 1;
         while (j >= 0 && visZ[j] < kz) {
           visIdx[j + 1] = visIdx[j];
           visZ[j + 1] = visZ[j];
@@ -2837,9 +2837,9 @@
         visZ[j + 1] = kz;
       }
 
-      for (let i = 0; i < visCount; i++) {
-        const f = visIdx[i] * 3;
-        const i0 = faces[f], i1 = faces[f + 1], i2 = faces[f + 2];
+      for (var i = 0; i < visCount; i++) {
+        var f = visIdx[i] * 3;
+        var i0 = faces[f], i1 = faces[f + 1], i2 = faces[f + 2];
         this._rasterizeTri(
           pSx[i0], pSy[i0], pSh[i0],
           pSx[i1], pSy[i1], pSh[i1],
@@ -2848,40 +2848,40 @@
       }
 
       // Scale 320×256 -> output framebuffer
-      const stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const srcBase = sy * SRC_W;
-        const dstBase = dy * width;
-        let sxFp = 0;
-        for (let dx = 0; dx < width; dx++) {
+      var stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var srcBase = sy * SRC_W;
+        var dstBase = dy * width;
+        var sxFp = 0;
+        for (var dx = 0; dx < width; dx++) {
           outFb[dstBase + dx] = canvas[srcBase + (sxFp >>> 16)];
           sxFp = (sxFp + stepX) >>> 0;
         }
       }
 
       // Native HIRES "GOURAUD PULSE" sprite overlay (`0x0230..0x0282`, resting hx=468, y=214)
-      const v = this.vblTick % 1100;
-      const dist = Math.abs(v - 0x226);
+      var v = this.vblTick % 1100;
+      var dist = Math.abs(v - 0x226);
       if (dist < 0x1C2) {
-        let slideDx = 0;
+        var slideDx = 0;
         if (dist >= 0x17C) {
-          const d = dist - 0x17C;
+          var d = dist - 0x17C;
           slideDx = (d * d) >> 4;
         }
-        const sprHx = 468 + slideDx;
-        const sprY = 214;
-        const sprPx = this.spritePixels;
-        for (let dy = 0; dy < height; dy++) {
-          const py = ((dy * SRC_H) / height) | 0;
+        var sprHx = 468 + slideDx;
+        var sprY = 214;
+        var sprPx = this.spritePixels;
+        for (var dy = 0; dy < height; dy++) {
+          var py = ((dy * SRC_H) / height) | 0;
           if (py < sprY || py >= sprY + SPR_H) continue;
-          const sprRow = (py - sprY) * SPR_W;
-          const dstBase = dy * width;
-          for (let dx = 0; dx < width; dx++) {
-            const hx = ((dx * HIRES_W) / width) | 0;
-            const rx = hx - sprHx;
+          var sprRow = (py - sprY) * SPR_W;
+          var dstBase = dy * width;
+          for (var dx = 0; dx < width; dx++) {
+            var hx = ((dx * HIRES_W) / width) | 0;
+            var rx = hx - sprHx;
             if (rx >= 0 && rx < SPR_W) {
-              const c = sprPx[sprRow + rx];
+              var c = sprPx[sprRow + rx];
               if (c !== 0) outFb[dstBase + dx] = pal[34 + c];
             }
           }
@@ -2890,25 +2890,25 @@
     }
 
     _rasterizeTri(x0, y0, s0, x1, y1, s1, x2, y2, s2) {
-      let t;
+      var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = s0; s0 = s1; s1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; t = s1; s1 = s2; s2 = t; }
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = s0; s0 = s1; s1 = t; }
 
-      const totalH = y2 - y0;
+      var totalH = y2 - y0;
       if (totalH <= 0 || y2 < 0 || y0 >= SRC_H) return;
 
-      const dxLong = divTrunc((x2 - x0) << 16, totalH);
-      const dsLong = divTrunc((s2 - s0) << 16, totalH);
+      var dxLong = divTrunc((x2 - x0) << 16, totalH);
+      var dsLong = divTrunc((s2 - s0) << 16, totalH);
 
-      const topH = y1 - y0;
+      var topH = y1 - y0;
       if (topH > 0) {
-        const dxShort = divTrunc((x1 - x0) << 16, topH);
-        const dsShort = divTrunc((s1 - s0) << 16, topH);
-        const yS = y0 > 0 ? y0 : 0;
-        const yE = y1 < SRC_H ? y1 : SRC_H;
-        for (let y = yS; y < yE; y++) {
-          const dy = y - y0;
+        var dxShort = divTrunc((x1 - x0) << 16, topH);
+        var dsShort = divTrunc((s1 - s0) << 16, topH);
+        var yS = y0 > 0 ? y0 : 0;
+        var yE = y1 < SRC_H ? y1 : SRC_H;
+        for (var y = yS; y < yE; y++) {
+          var dy = y - y0;
           this._drawSpan(
             y,
             ((x0 << 16) + Math.imul(dxLong, dy)) | 0,
@@ -2919,15 +2919,15 @@
         }
       }
 
-      const botH = y2 - y1;
+      var botH = y2 - y1;
       if (botH > 0) {
-        const dxShort = divTrunc((x2 - x1) << 16, botH);
-        const dsShort = divTrunc((s2 - s1) << 16, botH);
-        const yS = y1 > 0 ? y1 : 0;
-        const yE = y2 < SRC_H ? y2 : SRC_H;
-        for (let y = yS; y < yE; y++) {
-          const dyL = y - y0;
-          const dyS = y - y1;
+        var dxShort = divTrunc((x2 - x1) << 16, botH);
+        var dsShort = divTrunc((s2 - s1) << 16, botH);
+        var yS = y1 > 0 ? y1 : 0;
+        var yE = y2 < SRC_H ? y2 : SRC_H;
+        for (var y = yS; y < yE; y++) {
+          var dyL = y - y0;
+          var dyS = y - y1;
           this._drawSpan(
             y,
             ((x0 << 16) + Math.imul(dxLong, dyL)) | 0,
@@ -2941,24 +2941,24 @@
 
     _drawSpan(y, xa, sa, xb, sb) {
       if (xa > xb) {
-        let t = xa; xa = xb; xb = t;
+        var t = xa; xa = xb; xb = t;
         t = sa; sa = sb; sb = t;
       }
-      const x0Raw = xa >> 16;
-      const x1Raw = xb >> 16;
-      const spanW = x1Raw - x0Raw;
+      var x0Raw = xa >> 16;
+      var x1Raw = xb >> 16;
+      var spanW = x1Raw - x0Raw;
       if (x1Raw <= 0 || x0Raw >= SRC_W || spanW <= 0) return;
 
-      const dsDx = divTrunc(sb - sa, spanW);
-      const x0 = x0Raw > 0 ? x0Raw : 0;
-      const x1 = x1Raw < SRC_W ? x1Raw : SRC_W;
-      let s = (sa + Math.imul(dsDx, x0 - x0Raw)) | 0;
-      const rowBase = y * SRC_W;
-      const canvas = this.canvas;
-      const pal = this.livePal;
+      var dsDx = divTrunc(sb - sa, spanW);
+      var x0 = x0Raw > 0 ? x0Raw : 0;
+      var x1 = x1Raw < SRC_W ? x1Raw : SRC_W;
+      var s = (sa + Math.imul(dsDx, x0 - x0Raw)) | 0;
+      var rowBase = y * SRC_W;
+      var canvas = this.canvas;
+      var pal = this.livePal;
 
-      for (let x = x0; x < x1; x++) {
-        const si = clamp(s >> 16, 1, 31);
+      for (var x = x0; x < x1; x++) {
+        var si = clamp(s >> 16, 1, 31);
         canvas[rowBase + x] = pal[3 + si];
         s = (s + dsDx) | 0;
       }
@@ -3007,17 +3007,17 @@
    *      palette to pure `#FFFFFF` (`120a..12ea`)!
    */
 
-  const SRC_W = 320;
-  const SRC_H = 256;
-  const BUF_W = 336;
-  const BUF_X_OFF = 16;
+  var SRC_W = 320;
+  var SRC_H = 256;
+  var BUF_W = 336;
+  var BUF_X_OFF = 16;
 
-  const CRACK_PTS = [
+  var CRACK_PTS = [
     [160, 0], [190, 32], [158, 64], [147, 96], [166, 128],
     [180, 160], [146, 192], [139, 224], [158, 256],
   ];
 
-  const BEAM_WIDTH_LUT = [
+  var BEAM_WIDTH_LUT = [
     [0, 0], [-2, 2], [-4, 4], [-6, 6], [-8, 8], [-10, 10], [-12, 12], [-14, 14],
     [-15, 15], [-16, 16], [-16, 17], [-17, 18], [-17, 18], [-17, 18], [-16, 17], [-15, 16],
     [-14, 15], [-12, 13], [-10, 12], [-8, 10], [0, 0], [0, 0], [0, 0], [-10, 10],
@@ -3029,9 +3029,9 @@
   ];
 
   function castRayToBorder(px, py) {
-    const ox = 160, oy = 128;
-    const dx = px - ox, dy = py - oy;
-    let qx, qy;
+    var ox = 160, oy = 128;
+    var dx = px - ox, dy = py - oy;
+    var qx, qy;
 
     if (dy === 0) {
       qy = oy;
@@ -3060,21 +3060,21 @@
     constructor(assets) {
       this.bgPixels = assets['part04_bg.bin'];
 
-      const palBytes = assets['part06_palette.bin'];
+      var palBytes = assets['part06_palette.bin'];
       this.targetPalRgb = new Uint32Array(32);
-      for (let i = 0; i < 32; i++) {
+      for (var i = 0; i < 32; i++) {
         this.targetPalRgb[i] = readU32LE(palBytes, i * 4);
       }
 
       this.crackX = new Int32Array(SRC_H);
-      for (let seg = 0; seg < 8; seg++) {
-        const p0 = CRACK_PTS[seg];
-        const p1 = CRACK_PTS[seg + 1];
-        const x0 = p0[0], y0 = p0[1];
-        const x1 = p1[0], y1 = p1[1];
-        const dy = y1 - y0;
-        for (let k = 0; k < dy; k++) {
-          const y = y0 + k;
+      for (var seg = 0; seg < 8; seg++) {
+        var p0 = CRACK_PTS[seg];
+        var p1 = CRACK_PTS[seg + 1];
+        var x0 = p0[0], y0 = p0[1];
+        var x1 = p1[0], y1 = p1[1];
+        var dy = y1 - y0;
+        for (var k = 0; k < dy; k++) {
+          var y = y0 + k;
           if (y < SRC_H) {
             this.crackX[y] = x0 + divTrunc((x1 - x0) * k, dy);
           }
@@ -3091,7 +3091,7 @@
       this.livePal = new Uint32Array(32);
       this.prng = new Uint16Array(4);
       this.beams = [];
-      for (let bi = 0; bi < 18; bi++) {
+      for (var bi = 0; bi < 18; bi++) {
         this.beams.push({ life: 0, plane: 0, segIdx: 0, phase: 0, age: 0 });
       }
 
@@ -3104,8 +3104,8 @@
       this.prng[1] = 0xFEFF;
       this.prng[2] = 0x8903;
       this.prng[3] = 0xFE23;
-      for (let i = 0; i < 18; i++) {
-        const b = this.beams[i];
+      for (var i = 0; i < 18; i++) {
+        var b = this.beams[i];
         b.life = 0; b.plane = 0; b.segIdx = 0; b.phase = 0; b.age = 0;
       }
       this.edgeBuf[0].fill(0);
@@ -3117,9 +3117,9 @@
     }
 
     _nextRand() {
-      const p = this.prng;
-      let d0 = p[0], d1 = p[1], d2 = p[2], d3 = p[3];
-      let s = d1 + d0; d1 = s & 0xFFFF; let x = s >>> 16;
+      var p = this.prng;
+      var d0 = p[0], d1 = p[1], d2 = p[2], d3 = p[3];
+      var s = d1 + d0; d1 = s & 0xFFFF; var x = s >>> 16;
       s = d2 + d1 + x; d2 = s & 0xFFFF; x = s >>> 16;
       s = d3 + d2 + x; d3 = s & 0xFFFF; x = s >>> 16;
       s = d0 + d3 + x; d0 = s & 0xFFFF;
@@ -3128,33 +3128,33 @@
     }
 
     _plotXorEdge(plane, x0In, y0In, x1In, y1In) {
-      let x0 = clamp(x0In, 0, BUF_W - 1);
-      let y0 = clamp(y0In, 0, SRC_H - 1);
-      let x1 = clamp(x1In, 0, BUF_W - 1);
-      let y1 = clamp(y1In, 0, SRC_H - 1);
+      var x0 = clamp(x0In, 0, BUF_W - 1);
+      var y0 = clamp(y0In, 0, SRC_H - 1);
+      var x1 = clamp(x1In, 0, BUF_W - 1);
+      var y1 = clamp(y1In, 0, SRC_H - 1);
       if (y0 > y1) {
-        let t = x0; x0 = x1; x1 = t;
+        var t = x0; x0 = x1; x1 = t;
         t = y0; y0 = y1; y1 = t;
       }
-      const dy = y1 - y0;
+      var dy = y1 - y0;
       if (dy <= 0) return;
 
-      const buf = this.edgeBuf[plane];
-      const stepFp = divTrunc((x1 - x0) << 16, dy);
-      let xFp = x0 << 16;
-      for (let y = y0; y < y1; y++) {
+      var buf = this.edgeBuf[plane];
+      var stepFp = divTrunc((x1 - x0) << 16, dy);
+      var xFp = x0 << 16;
+      for (var y = y0; y < y1; y++) {
         xFp = (xFp + stepFp) | 0;
-        const xi = clamp(xFp >> 16, 0, BUF_W - 1);
+        var xi = clamp(xFp >> 16, 0, BUF_W - 1);
         buf[y * BUF_W + xi] ^= 1;
       }
     }
 
     _plotRightBorderEdge(plane, y0In, y1In) {
-      let y0 = clamp(y0In, 0, SRC_H - 1);
-      let y1 = clamp(y1In, 0, SRC_H - 1);
-      if (y0 > y1) { const t = y0; y0 = y1; y1 = t; }
-      const buf = this.edgeBuf[plane];
-      for (let y = y0; y < y1; y++) {
+      var y0 = clamp(y0In, 0, SRC_H - 1);
+      var y1 = clamp(y1In, 0, SRC_H - 1);
+      if (y0 > y1) { var t = y0; y0 = y1; y1 = t; }
+      var buf = this.edgeBuf[plane];
+      for (var y = y0; y < y1; y++) {
         buf[y * BUF_W + (BUF_W - 1)] ^= 1;
       }
     }
@@ -3164,17 +3164,17 @@
       this.edgeBuf[1].fill(0);
       this.edgeBuf[2].fill(0);
 
-      const leftOff = -(this.progress >> 3) + 15;
-      const rightOff = (this.progress >> 3) + 17;
+      var leftOff = -(this.progress >> 3) + 15;
+      var rightOff = (this.progress >> 3) + 17;
 
-      for (let idx = 0; idx < 18; idx++) {
-        const bm = this.beams[idx];
-        const xOff = idx < 9 ? leftOff : rightOff;
+      for (var idx = 0; idx < 18; idx++) {
+        var bm = this.beams[idx];
+        var xOff = idx < 9 ? leftOff : rightOff;
 
         bm.life--;
         if (bm.life < 0) {
           bm.life = (this._nextRand() & 0xFF) + 1;
-          let p = 0;
+          var p = 0;
           while (p === 0) p = this._nextRand() & 3;
           bm.plane = p - 1;
           bm.segIdx = this._nextRand() & 7;
@@ -3182,11 +3182,11 @@
           bm.age = 0;
         }
 
-        const p0 = CRACK_PTS[bm.segIdx];
-        const p1 = CRACK_PTS[bm.segIdx + 1];
-        const lut = BEAM_WIDTH_LUT[bm.age < 63 ? bm.age : 63];
-        const tHi = bm.phase + lut[1];
-        const tLo = bm.phase + lut[0];
+        var p0 = CRACK_PTS[bm.segIdx];
+        var p1 = CRACK_PTS[bm.segIdx + 1];
+        var lut = BEAM_WIDTH_LUT[bm.age < 63 ? bm.age : 63];
+        var tHi = bm.phase + lut[1];
+        var tLo = bm.phase + lut[0];
 
         if (tHi < 0 || tHi >= 128 || tLo < 0 || tLo >= 128) {
           bm.life = 0;
@@ -3194,17 +3194,17 @@
         }
 
         if (tHi !== tLo) {
-          const segDx = p1[0] - p0[0];
-          const segDy = p1[1] - p0[1];
-          const pHiX = p0[0] + ((segDx * tHi) >> 7) + xOff;
-          const pHiY = p0[1] + ((segDy * tHi) >> 7);
-          const pLoX = p0[0] + ((segDx * tLo) >> 7) + xOff;
-          const pLoY = p0[1] + ((segDy * tLo) >> 7);
+          var segDx = p1[0] - p0[0];
+          var segDy = p1[1] - p0[1];
+          var pHiX = p0[0] + ((segDx * tHi) >> 7) + xOff;
+          var pHiY = p0[1] + ((segDy * tHi) >> 7);
+          var pLoX = p0[0] + ((segDx * tLo) >> 7) + xOff;
+          var pLoY = p0[1] + ((segDy * tLo) >> 7);
 
-          const qHi = castRayToBorder(pHiX, pHiY);
-          const qLo = castRayToBorder(pLoX, pLoY);
+          var qHi = castRayToBorder(pHiX, pHiY);
+          var qLo = castRayToBorder(pLoX, pLoY);
 
-          const pl = bm.plane;
+          var pl = bm.plane;
           this._plotXorEdge(pl, pLoX, pLoY, pHiX, pHiY);
           this._plotXorEdge(pl, pHiX, pHiY, qHi[0], qHi[1]);
           this._plotXorEdge(pl, qLo[0], qLo[1], pLoX, pLoY);
@@ -3218,18 +3218,18 @@
       }
 
       // Exact Blitter descending exclusive XOR fill (`BLTCON1 = $0012`)
-      const mask = this.beamMask;
+      var mask = this.beamMask;
       mask.fill(0);
-      for (let pl = 0; pl < 3; pl++) {
-        const bit = 1 << pl;
-        const eBuf = this.edgeBuf[pl];
-        for (let y = 0; y < SRC_H; y++) {
-          const eBase = y * BUF_W;
-          const mBase = y * SRC_W;
-          let fill = 0;
-          for (let x = BUF_W - 1; x >= 0; x--) {
-            const e = eBuf[eBase + x];
-            const filled = fill;
+      for (var pl = 0; pl < 3; pl++) {
+        var bit = 1 << pl;
+        var eBuf = this.edgeBuf[pl];
+        for (var y = 0; y < SRC_H; y++) {
+          var eBase = y * BUF_W;
+          var mBase = y * SRC_W;
+          var fill = 0;
+          for (var x = BUF_W - 1; x >= 0; x--) {
+            var e = eBuf[eBase + x];
+            var filled = fill;
             fill ^= e;
             if (filled !== 0 && x >= BUF_X_OFF) {
               mask[mBase + (x - BUF_X_OFF)] |= bit;
@@ -3248,52 +3248,52 @@
     }
 
     _updatePalette() {
-      let t = divTrunc(this.progress * 0x9E, 0x1FE) - 0x1E;
+      var t = divTrunc(this.progress * 0x9E, 0x1FE) - 0x1E;
       if (t < 0) t = 0;
-      const d0 = 128 - (t < 128 ? t : 128);
-      const target = this.targetPalRgb;
-      const live = this.livePal;
+      var d0 = 128 - (t < 128 ? t : 128);
+      var target = this.targetPalRgb;
+      var live = this.livePal;
 
-      for (let i = 0; i < 32; i++) {
-        const c = target[i];
-        const cr = (c >>> 16) & 0xFF;
-        const cg = (c >>> 8) & 0xFF;
-        const cb = c & 0xFF;
-        const r = clamp((((cr - 255) * d0) >> 7) + 255, 0, 255);
-        const g = clamp((((cg - 255) * d0) >> 7) + 255, 0, 255);
-        const b = clamp((((cb - 255) * d0) >> 7) + 255, 0, 255);
+      for (var i = 0; i < 32; i++) {
+        var c = target[i];
+        var cr = (c >>> 16) & 0xFF;
+        var cg = (c >>> 8) & 0xFF;
+        var cb = c & 0xFF;
+        var r = clamp((((cr - 255) * d0) >> 7) + 255, 0, 255);
+        var g = clamp((((cg - 255) * d0) >> 7) + 255, 0, 255);
+        var b = clamp((((cb - 255) * d0) >> 7) + 255, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
     }
 
     render(outFb, width, height) {
-      const sep = this.progress >> 3;
-      const crackX = this.crackX;
-      const bgPx = this.bgPixels;
-      const beamMask = this.beamMask;
-      const pal = this.livePal;
-      const canvas = this.canvas;
+      var sep = this.progress >> 3;
+      var crackX = this.crackX;
+      var bgPx = this.bgPixels;
+      var beamMask = this.beamMask;
+      var pal = this.livePal;
+      var canvas = this.canvas;
 
-      for (let y = 0; y < SRC_H; y++) {
-        const cx = crackX[y];
-        const leftEdge = cx - sep;
-        const rightEdge = cx + sep;
-        const rowBase = y * SRC_W;
+      for (var y = 0; y < SRC_H; y++) {
+        var cx = crackX[y];
+        var leftEdge = cx - sep;
+        var rightEdge = cx + sep;
+        var rowBase = y * SRC_W;
 
-        for (let x = 0; x < SRC_W; x++) {
-          const bm = beamMask[rowBase + x];
-          const bank = bm >>> 1;
-          const b0 = bm & 1;
+        for (var x = 0; x < SRC_W; x++) {
+          var bm = beamMask[rowBase + x];
+          var bank = bm >>> 1;
+          var b0 = bm & 1;
 
           if (x < leftEdge) {
-            const sx = x + sep;
-            const bg = (sx >= 0 && sx < SRC_W) ? bgPx[rowBase + sx] : 2;
-            const slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
+            var sx = x + sep;
+            var bg = (sx >= 0 && sx < SRC_W) ? bgPx[rowBase + sx] : 2;
+            var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
             canvas[rowBase + x] = pal[bank * 8 + b0 * 3 + slot];
           } else if (x > rightEdge) {
-            const sx = x - sep;
-            const bg = (sx >= 0 && sx < SRC_W) ? bgPx[rowBase + sx] : 2;
-            const slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
+            var sx = x - sep;
+            var bg = (sx >= 0 && sx < SRC_W) ? bgPx[rowBase + sx] : 2;
+            var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
             canvas[rowBase + x] = pal[bank * 8 + b0 * 3 + slot];
           } else {
             canvas[rowBase + x] = pal[bank * 8 + 6 + b0];
@@ -3301,13 +3301,13 @@
         }
       }
 
-      const stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const srcBase = sy * SRC_W;
-        const dstBase = dy * width;
-        let sxFp = 0;
-        for (let dx = 0; dx < width; dx++) {
+      var stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var srcBase = sy * SRC_W;
+        var dstBase = dy * width;
+        var sxFp = 0;
+        for (var dx = 0; dx < width; dx++) {
           outFb[dstBase + dx] = canvas[srcBase + (sxFp >>> 16)];
           sxFp = (sxFp + stepX) >>> 0;
         }
@@ -3355,20 +3355,20 @@
    *      extra overdraw!
    */
 
-  const SRC_W = 320;
-  const SRC_H = 256;
+  var SRC_W = 320;
+  var SRC_H = 256;
 
-  const INIT_CX = 100;
-  const INIT_CY = 128;
-  const INIT_SCALE = 130;
+  var INIT_CX = 100;
+  var INIT_CY = 128;
+  var INIT_SCALE = 130;
 
-  const EMITTERS = [
+  var EMITTERS = [
     [0, 0, -150], [0, 0, 150],
     [-150, 0, 0], [150, 0, 0],
     [0, -150, 0], [0, 150, 0],
   ];
 
-  const ROT_VELS = [
+  var ROT_VELS = [
     [14, 4, 84],
     [69, 16, 32],
     [23, 32, 71],
@@ -3376,16 +3376,16 @@
   ];
 
   // Exact `12_part @ 0x1206` background bitplane remap relative to `part04_bg.bin`
-  const BG_REMAP = new Uint8Array([3, 1, 0, 2]);
+  var BG_REMAP = new Uint8Array([3, 1, 0, 2]);
 
   class Part07Beams {
     /** @param {Record<string, Uint8Array>} assets */
     constructor(assets) {
       this.bgPixels = assets['part04_bg.bin'];
 
-      const palBytes = assets['part07_palette.bin'];
+      var palBytes = assets['part07_palette.bin'];
       this.targetPalRgb = new Uint32Array(64);
-      for (let i = 0; i < 64; i++) {
+      for (var i = 0; i < 64; i++) {
         this.targetPalRgb[i] = readU32LE(palBytes, i * 4);
       }
 
@@ -3394,7 +3394,7 @@
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.livePal64 = new Uint32Array(64);
       this.emittersRot = [];
-      for (let ei = 0; ei < 6; ei++) {
+      for (var ei = 0; ei < 6; ei++) {
         this.emittersRot.push({ x: 0, y: 0, z: 1 });
       }
       this.reset();
@@ -3427,8 +3427,8 @@
       this.drawCy = this.sphCy;
       this.drawScale = this.sphScale;
 
-      const phase = ((this.phaseTick / 0xE1) | 0) % 4;
-      const vel = ROT_VELS[phase];
+      var phase = ((this.phaseTick / 0xE1) | 0) % 4;
+      var vel = ROT_VELS[phase];
       this.angX = (this.angX + vel[0]) & 0xFFFF;
       this.angY = (this.angY + vel[1]) & 0xFFFF;
       this.angZ = (this.angZ + vel[2]) & 0xFFFF;
@@ -3438,7 +3438,7 @@
       this._updatePalette();
 
       // Exact 28-VBL parabolic heartbeat scale (80..135) + Lissajous orbit (`03f4..046c`)
-      let t = this.beatCtr - 14;
+      var t = this.beatCtr - 14;
       if (t === 14) {
         this.beatCtr = 0;
         t = -14;
@@ -3455,58 +3455,58 @@
     }
 
     _updateRotation() {
-      const a = (this.angX & 0xFFE) >>> 1;
-      const b = (this.angY & 0xFFE) >>> 1;
-      const c = (this.angZ & 0xFFE) >>> 1;
+      var a = (this.angX & 0xFFE) >>> 1;
+      var b = (this.angY & 0xFFE) >>> 1;
+      var c = (this.angZ & 0xFFE) >>> 1;
 
-      const a3 = a - b, a4 = a + c, a5 = a - c;
-      const d0 = a + b, d1 = b - c, d2 = b + c;
-      const d3 = a - b + c, d4 = a + b + c, d5 = a + b - c, d6 = a - b - c;
+      var a3 = a - b, a4 = a + c, a5 = a - c;
+      var d0 = a + b, d1 = b - c, d2 = b + c;
+      var d3 = a - b + c, d4 = a + b + c, d5 = a + b - c, d6 = a - b - c;
 
-      const m0 = (cosQ8(d2) + cosQ8(d1)) >> 1;
-      const m1 = (sinQ8(d1) - sinQ8(d2)) >> 1;
-      const m2 = -sinQ8(b);
+      var m0 = (cosQ8(d2) + cosQ8(d1)) >> 1;
+      var m1 = (sinQ8(d1) - sinQ8(d2)) >> 1;
+      var m2 = -sinQ8(b);
 
-      const m3 = (((cosQ8(d4) + cosQ8(d5) - cosQ8(d3) - cosQ8(d6)) >> 1) + sinQ8(a4) - sinQ8(a5)) >> 1;
-      const m4 = (((sinQ8(d5) + sinQ8(d3) - sinQ8(d4) - sinQ8(d6)) >> 1) + cosQ8(a4) + cosQ8(a5)) >> 1;
-      const m5 = (-sinQ8(d0) - sinQ8(a3)) >> 1;
+      var m3 = (((cosQ8(d4) + cosQ8(d5) - cosQ8(d3) - cosQ8(d6)) >> 1) + sinQ8(a4) - sinQ8(a5)) >> 1;
+      var m4 = (((sinQ8(d5) + sinQ8(d3) - sinQ8(d4) - sinQ8(d6)) >> 1) + cosQ8(a4) + cosQ8(a5)) >> 1;
+      var m5 = (-sinQ8(d0) - sinQ8(a3)) >> 1;
 
-      const m6 = (((sinQ8(d4) + sinQ8(d5) - sinQ8(d3) - sinQ8(d6)) >> 1) + cosQ8(a5) - cosQ8(a4)) >> 1;
-      const m7 = (((cosQ8(d4) - cosQ8(d5) - cosQ8(d3) + cosQ8(d6)) >> 1) + sinQ8(a4) + sinQ8(a5)) >> 1;
-      const m8 = (cosQ8(d0) + cosQ8(a3)) >> 1;
+      var m6 = (((sinQ8(d4) + sinQ8(d5) - sinQ8(d3) - sinQ8(d6)) >> 1) + cosQ8(a5) - cosQ8(a4)) >> 1;
+      var m7 = (((cosQ8(d4) - cosQ8(d5) - cosQ8(d3) + cosQ8(d6)) >> 1) + sinQ8(a4) + sinQ8(a5)) >> 1;
+      var m8 = (cosQ8(d0) + cosQ8(a3)) >> 1;
 
-      for (let i = 0; i < 6; i++) {
-        const em = EMITTERS[i];
-        const ex0 = em[0], ey0 = em[1], ez0 = em[2];
-        const er = this.emittersRot[i];
+      for (var i = 0; i < 6; i++) {
+        var em = EMITTERS[i];
+        var ex0 = em[0], ey0 = em[1], ez0 = em[2];
+        var er = this.emittersRot[i];
         er.x = (m0 * ex0 + m1 * ey0 + m2 * ez0) >> 8;
         er.y = (m3 * ex0 + m4 * ey0 + m5 * ez0) >> 8;
-        let ez = (m6 * ex0 + m7 * ey0 + m8 * ez0) >> 8;
+        var ez = (m6 * ex0 + m7 * ey0 + m8 * ez0) >> 8;
         if (ez === 0) ez = 1;
         er.z = ez;
       }
     }
 
     _updatePalette() {
-      let minZ = -140;
-      for (let i = 0; i < 6; i++) {
+      var minZ = -140;
+      for (var i = 0; i < 6; i++) {
         if (this.emittersRot[i].z <= -140) {
           minZ = this.emittersRot[i].z;
           break;
         }
       }
-      const d0 = clamp(150 + minZ, 0, 10);
-      const target = this.targetPalRgb;
-      const live = this.livePal64;
+      var d0 = clamp(150 + minZ, 0, 10);
+      var target = this.targetPalRgb;
+      var live = this.livePal64;
 
-      for (let i = 0; i < 64; i++) {
-        const c = target[i];
-        const cr = (c >>> 16) & 0xFF;
-        const cg = (c >>> 8) & 0xFF;
-        const cb = c & 0xFF;
-        const r = clamp(255 + divTrunc((cr - 255) * d0, 10), 0, 255);
-        const g = clamp(255 + divTrunc((cg - 255) * d0, 10), 0, 255);
-        const b = clamp(255 + divTrunc((cb - 255) * d0, 10), 0, 255);
+      for (var i = 0; i < 64; i++) {
+        var c = target[i];
+        var cr = (c >>> 16) & 0xFF;
+        var cg = (c >>> 8) & 0xFF;
+        var cb = c & 0xFF;
+        var r = clamp(255 + divTrunc((cr - 255) * d0, 10), 0, 255);
+        var g = clamp(255 + divTrunc((cg - 255) * d0, 10), 0, 255);
+        var b = clamp(255 + divTrunc((cb - 255) * d0, 10), 0, 255);
         live[i] = packAbgr(r, g, b);
       }
     }
@@ -3515,89 +3515,89 @@
       this.beamCount.fill(0);
       this.portalMask.fill(0);
 
-      const cxB = this.drawCx;
-      const cyB = this.drawCy;
-      const scB = this.drawScale;
-      const sphR = (160 * scB) >> 8;
-      const sphR2 = sphR * sphR;
+      var cxB = this.drawCx;
+      var cyB = this.drawCy;
+      var scB = this.drawScale;
+      var sphR = (160 * scB) >> 8;
+      var sphR2 = sphR * sphR;
 
       // 1. Volumetric light-beam cones for all 6 emitters (`04c6..065c`)
-      for (let i = 0; i < 6; i++) {
-        const e = this.emittersRot[i];
-        const dxF = (e.x * scB) >> 8;
-        const dyF = (e.y * scB) >> 8;
-        const lenXy = Math.hypot(dxF, dyF);
+      for (var i = 0; i < 6; i++) {
+        var e = this.emittersRot[i];
+        var dxF = (e.x * scB) >> 8;
+        var dyF = (e.y * scB) >> 8;
+        var lenXy = Math.hypot(dxF, dyF);
         if (lenXy < 2.0) continue;
 
-        const px = cxB + dxF;
-        const py = cyB + dyF;
-        const rPortal = (180.0 * scB) / (e.z + 800);
+        var px = cxB + dxF;
+        var py = cyB + dyF;
+        var rPortal = (180.0 * scB) / (e.z + 800);
 
-        const ux = dxF / lenXy;
-        const uy = dyF / lenXy;
-        const tx = -uy * rPortal;
-        const ty = ux * rPortal;
+        var ux = dxF / lenXy;
+        var uy = dyF / lenXy;
+        var tx = -uy * rPortal;
+        var ty = ux * rPortal;
 
-        const bx0 = px + tx, by0 = py + ty;
-        const bx1 = px - tx, by1 = py - ty;
+        var bx0 = px + tx, by0 = py + ty;
+        var bx1 = px - tx, by1 = py - ty;
 
         // Exact `$8a / 128` cone flare (`12_part @ 0x0554..0x05ba`)
-        const q0x = bx0 + dxF, q0y = by0 + dyF;
-        const q1x = bx1 + dxF, q1y = by1 + dyF;
-        const flare = 138.0 / 128.0;
-        const q0xW = q1x + (q0x - q1x) * flare;
-        const q0yW = q1y + (q0y - q1y) * flare;
-        const q1xW = q0x + (q1x - q0x) * flare;
-        const q1yW = q0y + (q1y - q0y) * flare;
+        var q0x = bx0 + dxF, q0y = by0 + dyF;
+        var q1x = bx1 + dxF, q1y = by1 + dyF;
+        var flare = 138.0 / 128.0;
+        var q0xW = q1x + (q0x - q1x) * flare;
+        var q0yW = q1y + (q0y - q1y) * flare;
+        var q1xW = q0x + (q1x - q0x) * flare;
+        var q1yW = q0y + (q1y - q0y) * flare;
 
-        const r0x = q0xW - bx0, r0y = q0yW - by0;
-        const r0Len = Math.max(1.0, Math.hypot(r0x, r0y));
-        const r1x = q1xW - bx1, r1y = q1yW - by1;
-        const r1Len = Math.max(1.0, Math.hypot(r1x, r1y));
+        var r0x = q0xW - bx0, r0y = q0yW - by0;
+        var r0Len = Math.max(1.0, Math.hypot(r0x, r0y));
+        var r1x = q1xW - bx1, r1y = q1yW - by1;
+        var r1Len = Math.max(1.0, Math.hypot(r1x, r1y));
 
-        const farDist = 520.0;
-        const fx0 = bx0 + (r0x / r0Len) * farDist;
-        const fy0 = by0 + (r0y / r0Len) * farDist;
-        const fx1 = bx1 + (r1x / r1Len) * farDist;
-        const fy1 = by1 + (r1y / r1Len) * farDist;
+        var farDist = 520.0;
+        var fx0 = bx0 + (r0x / r0Len) * farDist;
+        var fy0 = by0 + (r0y / r0Len) * farDist;
+        var fx1 = bx1 + (r1x / r1Len) * farDist;
+        var fy1 = by1 + (r1y / r1Len) * farDist;
 
         this._fillBeamTri(bx0, by0, bx1, by1, fx1, fy1);
         this._fillBeamTri(bx0, by0, fx1, fy1, fx0, fy0);
       }
 
       // 2. Front-facing glowing portal ellipses (`0ac4..0be0`, `e.z < 0`)
-      const portalMask = this.portalMask;
-      for (let i = 0; i < 6; i++) {
-        const e = this.emittersRot[i];
+      var portalMask = this.portalMask;
+      for (var i = 0; i < 6; i++) {
+        var e = this.emittersRot[i];
         if (e.z >= 0) continue;
-        const dxF = (e.x * scB) >> 8;
-        const dyF = (e.y * scB) >> 8;
-        const px = cxB + dxF;
-        const py = cyB + dyF;
-        const rMaj = (180.0 * scB) / (e.z + 800);
-        const cosTilt = Math.max(0.12, -e.z / 150.0);
-        const rMin = rMaj * cosTilt;
+        var dxF = (e.x * scB) >> 8;
+        var dyF = (e.y * scB) >> 8;
+        var px = cxB + dxF;
+        var py = cyB + dyF;
+        var rMaj = (180.0 * scB) / (e.z + 800);
+        var cosTilt = Math.max(0.12, -e.z / 150.0);
+        var rMin = rMaj * cosTilt;
 
-        const lenXy = Math.hypot(dxF, dyF);
-        const ux = lenXy > 0.001 ? dxF / lenXy : 1.0;
-        const uy = lenXy > 0.001 ? dyF / lenXy : 0.0;
+        var lenXy = Math.hypot(dxF, dyF);
+        var ux = lenXy > 0.001 ? dxF / lenXy : 1.0;
+        var uy = lenXy > 0.001 ? dyF / lenXy : 0.0;
 
-        const bound = Math.ceil(rMaj) + 1;
-        const ix0 = Math.max(0, Math.floor(px) - bound);
-        const ix1 = Math.min(SRC_W - 1, Math.ceil(px) + bound);
-        const iy0 = Math.max(0, Math.floor(py) - bound);
-        const iy1 = Math.min(SRC_H - 1, Math.ceil(py) + bound);
+        var bound = Math.ceil(rMaj) + 1;
+        var ix0 = Math.max(0, Math.floor(px) - bound);
+        var ix1 = Math.min(SRC_W - 1, Math.ceil(px) + bound);
+        var iy0 = Math.max(0, Math.floor(py) - bound);
+        var iy1 = Math.min(SRC_H - 1, Math.ceil(py) + bound);
 
-        const invMaj2 = 1.0 / (rMaj * rMaj);
-        const invMin2 = 1.0 / (rMin * rMin);
+        var invMaj2 = 1.0 / (rMaj * rMaj);
+        var invMin2 = 1.0 / (rMin * rMin);
 
-        for (let y = iy0; y <= iy1; y++) {
-          const ry = y - py;
-          const rowBase = y * SRC_W;
-          for (let x = ix0; x <= ix1; x++) {
-            const rx = x - px;
-            const along = rx * ux + ry * uy;
-            const perp = -rx * uy + ry * ux;
+        for (var y = iy0; y <= iy1; y++) {
+          var ry = y - py;
+          var rowBase = y * SRC_W;
+          for (var x = ix0; x <= ix1; x++) {
+            var rx = x - px;
+            var along = rx * ux + ry * uy;
+            var perp = -rx * uy + ry * ux;
             if (along * along * invMin2 + perp * perp * invMaj2 <= 1.0) {
               portalMask[rowBase + x] = 1;
             }
@@ -3606,33 +3606,33 @@
       }
 
       // 3. Compose exact 6-bitplane AGA palette index per pixel
-      const bgPx = this.bgPixels;
-      const beamCnt = this.beamCount;
-      const pal64 = this.livePal64;
-      const canvas = this.canvas;
+      var bgPx = this.bgPixels;
+      var beamCnt = this.beamCount;
+      var pal64 = this.livePal64;
+      var canvas = this.canvas;
 
-      for (let y = 0; y < SRC_H; y++) {
-        const dy = y - cyB;
-        const dy2 = dy * dy;
-        const rowBase = y * SRC_W;
-        for (let x = 0; x < SRC_W; x++) {
-          const dx = x - cxB;
-          const inSphere = (dx * dx + dy2 <= sphR2) ? 1 : 0;
-          const bg = BG_REMAP[bgPx[rowBase + x] & 3];
-          const bc = beamCnt[rowBase + x];
-          const beams = bc < 3 ? bc : 3;
-          const portal = portalMask[rowBase + x];
+      for (var y = 0; y < SRC_H; y++) {
+        var dy = y - cyB;
+        var dy2 = dy * dy;
+        var rowBase = y * SRC_W;
+        for (var x = 0; x < SRC_W; x++) {
+          var dx = x - cxB;
+          var inSphere = (dx * dx + dy2 <= sphR2) ? 1 : 0;
+          var bg = BG_REMAP[bgPx[rowBase + x] & 3];
+          var bc = beamCnt[rowBase + x];
+          var beams = bc < 3 ? bc : 3;
+          var portal = portalMask[rowBase + x];
           canvas[rowBase + x] = pal64[(bg << 4) | (inSphere << 3) | (beams << 1) | portal];
         }
       }
 
-      const stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const srcBase = sy * SRC_W;
-        const dstBase = dy * width;
-        let sxFp = 0;
-        for (let dx = 0; dx < width; dx++) {
+      var stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var srcBase = sy * SRC_W;
+        var dstBase = dy * width;
+        var sxFp = 0;
+        for (var dx = 0; dx < width; dx++) {
           outFb[dstBase + dx] = canvas[srcBase + (sxFp >>> 16)];
           sxFp = (sxFp + stepX) >>> 0;
         }
@@ -3640,22 +3640,22 @@
     }
 
     _fillBeamTri(x0, y0, x1, y1, x2, y2) {
-      let t;
+      var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; }
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
 
-      const totalH = y2 - y0;
+      var totalH = y2 - y0;
       if (totalH < 0.5) return;
 
-      const iyStart = Math.max(0, Math.ceil(y0));
-      const iyEnd = Math.min(SRC_H - 1, Math.floor(y2));
+      var iyStart = Math.max(0, Math.ceil(y0));
+      var iyEnd = Math.min(SRC_H - 1, Math.floor(y2));
       if (iyStart > iyEnd) return;
 
-      const beamCnt = this.beamCount;
-      for (let y = iyStart; y <= iyEnd; y++) {
-        const xa = x0 + (x2 - x0) * ((y - y0) / totalH);
-        let xb;
+      var beamCnt = this.beamCount;
+      for (var y = iyStart; y <= iyEnd; y++) {
+        var xa = x0 + (x2 - x0) * ((y - y0) / totalH);
+        var xb;
         if (y < y1 && (y1 - y0) >= 0.5) {
           xb = x0 + (x1 - x0) * ((y - y0) / (y1 - y0));
         } else if ((y2 - y1) >= 0.5) {
@@ -3663,12 +3663,12 @@
         } else {
           xb = x1;
         }
-        const ix0 = Math.max(0, Math.ceil(xa < xb ? xa : xb));
-        const ix1 = Math.min(SRC_W - 1, Math.floor(xa > xb ? xa : xb));
+        var ix0 = Math.max(0, Math.ceil(xa < xb ? xa : xb));
+        var ix1 = Math.min(SRC_W - 1, Math.floor(xa > xb ? xa : xb));
         if (ix0 > ix1) continue;
 
-        const rowBase = y * SRC_W;
-        for (let x = ix0; x <= ix1; x++) {
+        var rowBase = y * SRC_W;
+        for (var x = ix0; x <= ix1; x++) {
           if (beamCnt[rowBase + x] < 255) beamCnt[rowBase + x]++;
         }
       }
@@ -3720,17 +3720,17 @@
    *      mind"*) materialize in lockstep with the beats.
    */
 
-  const SRC_W = 320;
-  const HIRES_W = 640;
-  const SRC_H = 256;
-  const CLUSTER_N = 96;
-  const WALK_WORDS = 5849;
-  const MAX_ACTIVE_DOTS = 7500;
-  const SIN4K_LEN = 4096;
-  const NUM_BOLTS = 11;
+  var SRC_W = 320;
+  var HIRES_W = 640;
+  var SRC_H = 256;
+  var CLUSTER_N = 96;
+  var WALK_WORDS = 5849;
+  var MAX_ACTIVE_DOTS = 7500;
+  var SIN4K_LEN = 4096;
+  var NUM_BOLTS = 11;
 
-  const PB_ALPHA = 'acdefhimnoprstuvy';
-  const PB_LINES = [
+  var PB_ALPHA = 'acdefhimnoprstuvy';
+  var PB_LINES = [
     'use your',
     'perception',
     'to penetrate',
@@ -3739,29 +3739,29 @@
     'mind',
   ];
 
-  const PB_BLUE_PAL = new Uint32Array([
+  var PB_BLUE_PAL = new Uint32Array([
     packAbgr(0x00, 0x00, 0x00), packAbgr(0x00, 0x00, 0x11),
     packAbgr(0x00, 0x00, 0x33), packAbgr(0x00, 0x00, 0x55),
     packAbgr(0x00, 0x00, 0x77), packAbgr(0x00, 0x11, 0xAA),
     packAbgr(0x22, 0x33, 0xCC), packAbgr(0x44, 0x55, 0xFF),
   ]);
 
-  const PB_TEXT_PAL = new Uint32Array([
+  var PB_TEXT_PAL = new Uint32Array([
     packAbgr(0x00, 0x00, 0x00), packAbgr(0xEB, 0xEB, 0xEB),
     packAbgr(0x8F, 0x8F, 0x8F), packAbgr(0xFF, 0xFF, 0xFF),
   ]);
 
-  const WHITE_ABGR = packAbgr(255, 255, 255);
-  const BLACK_ABGR = packAbgr(0, 0, 0);
-  const CAP_COL1 = packAbgr(0xEB, 0xEB, 0xEB);
-  const CAP_COL2 = packAbgr(0x8F, 0x8F, 0x8F);
+  var WHITE_ABGR = packAbgr(255, 255, 255);
+  var BLACK_ABGR = packAbgr(0, 0, 0);
+  var CAP_COL1 = packAbgr(0xEB, 0xEB, 0xEB);
+  var CAP_COL2 = packAbgr(0x8F, 0x8F, 0x8F);
 
   function fadeFromWhiteAbgr(targetAbgr, step) {
     if (step >= 16) return targetAbgr;
-    const inv = 16 - step;
-    const r = (255 * inv + (targetAbgr & 0xFF) * step) >>> 4;
-    const g = (255 * inv + ((targetAbgr >>> 8) & 0xFF) * step) >>> 4;
-    const b = (255 * inv + ((targetAbgr >>> 16) & 0xFF) * step) >>> 4;
+    var inv = 16 - step;
+    var r = (255 * inv + (targetAbgr & 0xFF) * step) >>> 4;
+    var g = (255 * inv + ((targetAbgr >>> 8) & 0xFF) * step) >>> 4;
+    var b = (255 * inv + ((targetAbgr >>> 16) & 0xFF) * step) >>> 4;
     return packAbgr(r, g, b);
   }
 
@@ -3772,34 +3772,34 @@
       this.capRaw = assets['part08_caption.bin'];
       this.pbFontRaw = assets['part08_phaseb_font.bin'];
 
-      const palRaw = assets['part08_palettes.bin'];
+      var palRaw = assets['part08_palettes.bin'];
       this.palettes = [];
-      for (let p = 0; p < 4; p++) {
-        const arr = new Uint32Array(32);
-        for (let i = 0; i < 32; i++) {
-          const rgb = readU32LE(palRaw, (p * 32 + i) * 4);
+      for (var p = 0; p < 4; p++) {
+        var arr = new Uint32Array(32);
+        for (var i = 0; i < 32; i++) {
+          var rgb = readU32LE(palRaw, (p * 32 + i) * 4);
           arr[i] = packAbgr((rgb >>> 16) & 0xFF, (rgb >>> 8) & 0xFF, rgb & 0xFF);
         }
         this.palettes.push(arr);
       }
       this.bgPal = new Uint32Array(4);
-      for (let i = 0; i < 4; i++) {
-        const rgb = readU32LE(palRaw, (128 + i) * 4);
+      for (var i = 0; i < 4; i++) {
+        var rgb = readU32LE(palRaw, (128 + i) * 4);
         this.bgPal[i] = packAbgr((rgb >>> 16) & 0xFF, (rgb >>> 8) & 0xFF, rgb & 0xFF);
       }
 
-      const wRaw = assets['part08_phaseb_widths.bin'];
+      var wRaw = assets['part08_phaseb_widths.bin'];
       this.pbDrawW = new Uint16Array(17);
       this.pbAdvW = new Uint16Array(17);
-      for (let i = 0; i < 17; i++) {
+      for (var i = 0; i < 17; i++) {
         this.pbDrawW[i] = readU16LE(wRaw, i * 4);
         this.pbAdvW[i] = readU16LE(wRaw, i * 4 + 2);
       }
 
       // Exact 5,120-entry Q16.16 sine/cosine table (`08_part @ 0x1628`)
       this.sin4k = new Int32Array(SIN4K_LEN + 1024);
-      for (let i = 0; i < SIN4K_LEN + 1024; i++) {
-        const rad = (i + 0.5) * (2.0 * Math.PI / SIN4K_LEN);
+      for (var i = 0; i < SIN4K_LEN + 1024; i++) {
+        var rad = (i + 0.5) * (2.0 * Math.PI / SIN4K_LEN);
         this.sin4k[i] = Math.round(Math.sin(rad) * 65536.0) | 0;
       }
 
@@ -3812,11 +3812,11 @@
       this.bgLive = new Uint32Array(4);
       this.pbPrng = new Uint16Array(3);
       this.bolts = [];
-      for (let bi = 0; bi < NUM_BOLTS; bi++) {
+      for (var bi = 0; bi < NUM_BOLTS; bi++) {
         this.bolts.push({ head: 0, z: 0, px: new Int16Array(8), py: new Int16Array(8) });
       }
 
-      for (let li = 0; li < PB_LINES.length; li++) {
+      for (var li = 0; li < PB_LINES.length; li++) {
         this._stampPhaseBLine(PB_LINES[li], 56 + li * 24);
       }
 
@@ -3825,24 +3825,24 @@
 
     /** Exact `12_part_0a1f34.bin @ 0x0132..0x0258` 5-word addx PRNG 3D random walk. */
     _generateExact3DWalk() {
-      let r0 = 0x9881, r1 = 0xDBE2, r2 = 0xABE8, r3 = 0xE063, r4 = 0x2004;
-      let x = 0, y = 0, z = 0;
-      const wp = this.walkPacked;
+      var r0 = 0x9881, r1 = 0xDBE2, r2 = 0xABE8, r3 = 0xE063, r4 = 0x2004;
+      var x = 0, y = 0, z = 0;
+      var wp = this.walkPacked;
 
-      for (let wi = 0; wi < WALK_WORDS; wi++) {
-        let packed = 0;
-        let stepI = 0;
+      for (var wi = 0; wi < WALK_WORDS; wi++) {
+        var packed = 0;
+        var stepI = 0;
         while (stepI < 10) {
-          let s = r1 + r0; r1 = s & 0xFFFF; let c = s >>> 16;
+          var s = r1 + r0; r1 = s & 0xFFFF; var c = s >>> 16;
           s = r2 + r1 + c; r2 = s & 0xFFFF; c = s >>> 16;
           s = r3 + r2 + c; r3 = s & 0xFFFF; c = s >>> 16;
           s = r4 + r3 + c; r4 = s & 0xFFFF; c = s >>> 16;
           s = r0 + r4 + c; r0 = s & 0xFFFF;
 
-          const dir = r4 & 7;
+          var dir = r4 & 7;
           if (dir > 5) continue;
 
-          let nx = x, ny = y, nz = z;
+          var nx = x, ny = y, nz = z;
           if (dir === 0) nx--;
           else if (dir === 1) nx++;
           else if (dir === 2) ny--;
@@ -3860,34 +3860,34 @@
     }
 
     _stampPhaseBLine(line, baseY) {
-      let totalW = 0;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
+      var totalW = 0;
+      for (var i = 0; i < line.length; i++) {
+        var ch = line[i];
         if (ch === ' ') totalW += 18;
         else {
-          const ci = PB_ALPHA.indexOf(ch);
+          var ci = PB_ALPHA.indexOf(ch);
           if (ci >= 0) totalW += this.pbAdvW[ci] + 4;
         }
       }
       if (totalW >= 4) totalW -= 4;
 
-      let penX = HIRES_W > totalW ? ((HIRES_W - totalW) >> 1) : 0;
-      const font = this.pbFontRaw;
-      const layer = this.pbTextLayer;
+      var penX = HIRES_W > totalW ? ((HIRES_W - totalW) >> 1) : 0;
+      var font = this.pbFontRaw;
+      var layer = this.pbTextLayer;
 
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
+      for (var i = 0; i < line.length; i++) {
+        var ch = line[i];
         if (ch === ' ') { penX += 18; continue; }
-        const ci = PB_ALPHA.indexOf(ch);
+        var ci = PB_ALPHA.indexOf(ch);
         if (ci < 0) continue;
-        const dw = Math.min(32, this.pbDrawW[ci]);
-        for (let gy = 0; gy < 15; gy++) {
-          const dy = baseY + gy;
+        var dw = Math.min(32, this.pbDrawW[ci]);
+        for (var gy = 0; gy < 15; gy++) {
+          var dy = baseY + gy;
           if (dy >= SRC_H) break;
-          const dstBase = dy * HIRES_W;
-          const gBase = (ci * 15 + gy) * 32;
-          for (let gx = 0; gx < dw; gx++) {
-            const v = font[gBase + gx];
+          var dstBase = dy * HIRES_W;
+          var gBase = (ci * 15 + gy) * 32;
+          for (var gx = 0; gx < dw; gx++) {
+            var v = font[gBase + gx];
             if (v !== 0 && penX + gx < HIRES_W) {
               layer[dstBase + penX + gx] = v;
             }
@@ -3898,10 +3898,10 @@
     }
 
     _nextPbRand() {
-      const p = this.pbPrng;
-      let d0 = p[0], d1 = p[1], d2 = p[2];
-      d1 += d0; const c1 = d1 >>> 16; d1 &= 0xFFFF;
-      d2 += d1 + c1; const c2 = d2 >>> 16; d2 &= 0xFFFF;
+      var p = this.pbPrng;
+      var d0 = p[0], d1 = p[1], d2 = p[2];
+      d1 += d0; var c1 = d1 >>> 16; d1 &= 0xFFFF;
+      d2 += d1 + c1; var c2 = d2 >>> 16; d2 &= 0xFFFF;
       d0 = (d0 + d2 + c2) & 0xFFFF;
       p[0] = d0; p[1] = d1; p[2] = d2;
       return p;
@@ -3911,18 +3911,18 @@
       this.pbPrng[0] = 0x2D81;
       this.pbPrng[1] = 0xF302;
       this.pbPrng[2] = 0xDD82;
-      let zInit = 0x40;
-      for (let bi = 0; bi < NUM_BOLTS; bi++) {
-        const b = this.bolts[bi];
+      var zInit = 0x40;
+      for (var bi = 0; bi < NUM_BOLTS; bi++) {
+        var b = this.bolts[bi];
         b.head = 0;
         b.z = zInit--;
-        const r0 = this._nextPbRand();
-        let x = (r0[0] & 0xFF) - 0x80;
-        let y = (r0[1] & 0xFF) - 0x80;
+        var r0 = this._nextPbRand();
+        var x = (r0[0] & 0xFF) - 0x80;
+        var y = (r0[1] & 0xFF) - 0x80;
         b.px[0] = x;
         b.py[0] = y;
-        for (let k = 1; k < 8; k++) {
-          const rk = this._nextPbRand();
+        for (var k = 1; k < 8; k++) {
+          var rk = this._nextPbRand();
           x += (rk[0] & 0x0F) - 8;
           y += (rk[1] & 0x0F) - 8;
           b.px[k] = x;
@@ -3954,32 +3954,32 @@
     }
 
     _drawBoltLine(x0, y0, x1, y1, shade) {
-      const dx = Math.abs(x1 - x0);
-      const dy = -Math.abs(y1 - y0);
-      const sx = x0 < x1 ? 1 : -1;
-      const sy = y0 < y1 ? 1 : -1;
-      let err = dx + dy;
-      const fb = this.pbBoltsFb;
-      for (let steps = 0; steps < 400; steps++) {
+      var dx = Math.abs(x1 - x0);
+      var dy = -Math.abs(y1 - y0);
+      var sx = x0 < x1 ? 1 : -1;
+      var sy = y0 < y1 ? 1 : -1;
+      var err = dx + dy;
+      var fb = this.pbBoltsFb;
+      for (var steps = 0; steps < 400; steps++) {
         if (x0 >= 0 && x0 < SRC_W && y0 >= 0 && y0 < SRC_H) {
           fb[y0 * SRC_W + x0] |= shade;
         }
         if (x0 === x1 && y0 === y1) break;
-        const e2 = err * 2;
+        var e2 = err * 2;
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
       }
     }
 
     _advanceWalkHead() {
-      let x = this.headX, y = this.headY, z = this.headZ;
-      const wp = this.walkPacked;
-      for (let k = 0; k < 3; k++) {
-        const wi = this.walkWordIdx + k;
+      var x = this.headX, y = this.headY, z = this.headZ;
+      var wp = this.walkPacked;
+      for (var k = 0; k < 3; k++) {
+        var wi = this.walkWordIdx + k;
         if (wi >= WALK_WORDS) break;
-        let w = wp[wi];
+        var w = wp[wi];
         while (true) {
-          const step = w & 7;
+          var step = w & 7;
           if (step === 0) break;
           w >>>= 3;
           if (step === 1) x--;
@@ -4015,10 +4015,10 @@
       this._advanceWalkHead();
 
       // Exact 456-VBL quadratic drop off bottom (`08_part @ 0x0a92..0x0b02`)
-      const localT = this.vbl % 456;
-      const dt = localT > 410 ? localT - 410 : 0;
-      const drop = ((dt * dt * 0x133) / 0x844) | 0;
-      const yStartHw = Math.min(0x12C, 0x5D + drop);
+      var localT = this.vbl % 456;
+      var dt = localT > 410 ? localT - 410 : 0;
+      var drop = ((dt * dt * 0x133) / 0x844) | 0;
+      var yStartHw = Math.min(0x12C, 0x5D + drop);
       this.clusterY0 = yStartHw - 0x2C;
 
       if (yStartHw === 0x12C && !this.dropSwapped) {
@@ -4033,47 +4033,47 @@
         this.activeDots = Math.min(MAX_ACTIVE_DOTS, this.activeDots + 100);
       }
 
-      const density = this.density;
+      var density = this.density;
       density.fill(0);
 
       // Exact zero-multiply trig-identity 3D projection (`08_part @ 0x03fe..0x04ec`)
-      const mask = SIN4K_LEN - 1;
-      const ax = (this.angX >>> 2) & mask;
-      const ay = (this.angY >>> 2) & mask;
-      const az = (this.angZ >>> 2) & mask;
+      var mask = SIN4K_LEN - 1;
+      var ax = (this.angX >>> 2) & mask;
+      var ay = (this.angY >>> 2) & mask;
+      var az = (this.angZ >>> 2) & mask;
 
-      const a3 = (ax - ay) & mask;
-      const a4 = (ax + az) & mask;
-      const a5 = (ax - az) & mask;
-      const d1 = (ay - az) & mask;
-      const d2 = (ay + az) & mask;
-      const d3 = (a3 + az) & mask;
-      const d4 = (a4 + ay) & mask;
-      const d5 = (a5 + ay) & mask;
-      const d6 = (a3 - az) & mask;
+      var a3 = (ax - ay) & mask;
+      var a4 = (ax + az) & mask;
+      var a5 = (ax - az) & mask;
+      var d1 = (ay - az) & mask;
+      var d2 = (ay + az) & mask;
+      var d3 = (a3 + az) & mask;
+      var d4 = (a4 + ay) & mask;
+      var d5 = (a5 + ay) & mask;
+      var d6 = (a3 - az) & mask;
 
-      const s4 = this.sin4k;
+      var s4 = this.sin4k;
       function sin(i) { return s4[i]; }
       function cos(i) { return s4[1024 + i]; }
 
-      const vxX = (cos(d2) + cos(d1)) >> 1;
-      const vxY = (sin(d1) - sin(d2)) >> 1;
-      const vyX = (((cos(d4) + cos(d5) - cos(d3) - cos(d6)) >> 1) + sin(a4) - sin(a5)) >> 1;
-      const vyY = (((sin(d5) + sin(d3) - sin(d4) - sin(d6)) >> 1) + cos(a4) + cos(a5)) >> 1;
-      const vzX = (((sin(d4) + sin(d5) - sin(d3) - sin(d6)) >> 1) + cos(a5) - cos(a4)) >> 1;
-      const vzY = (((cos(d4) - cos(d5) - cos(d3) + cos(d6)) >> 1) + sin(a4) + sin(a5)) >> 1;
+      var vxX = (cos(d2) + cos(d1)) >> 1;
+      var vxY = (sin(d1) - sin(d2)) >> 1;
+      var vyX = (((cos(d4) + cos(d5) - cos(d3) - cos(d6)) >> 1) + sin(a4) - sin(a5)) >> 1;
+      var vyY = (((sin(d5) + sin(d3) - sin(d4) - sin(d6)) >> 1) + cos(a4) + cos(a5)) >> 1;
+      var vzX = (((sin(d4) + sin(d5) - sin(d3) - sin(d6)) >> 1) + cos(a5) - cos(a4)) >> 1;
+      var vzY = (((cos(d4) - cos(d5) - cos(d3) + cos(d6)) >> 1) + sin(a4) + sin(a5)) >> 1;
 
-      let pxFp = (Math.imul(this.headX, vxX) + Math.imul(this.headY, vyX) + Math.imul(this.headZ, vzX) + 0x00300000) | 0;
-      let pyFp = (Math.imul(this.headX, vxY) + Math.imul(this.headY, vyY) + Math.imul(this.headZ, vzY) + 0x00310000) | 0;
+      var pxFp = (Math.imul(this.headX, vxX) + Math.imul(this.headY, vyX) + Math.imul(this.headZ, vzX) + 0x00300000) | 0;
+      var pyFp = (Math.imul(this.headX, vxY) + Math.imul(this.headY, vyY) + Math.imul(this.headZ, vzY) + 0x00310000) | 0;
 
-      const nWords = (this.activeDots / 10) | 0;
-      const wp = this.walkPacked;
-      for (let k = 0; k < nWords; k++) {
-        const wi = this.walkWordIdx + k;
+      var nWords = (this.activeDots / 10) | 0;
+      var wp = this.walkPacked;
+      for (var k = 0; k < nWords; k++) {
+        var wi = this.walkWordIdx + k;
         if (wi >= WALK_WORDS) break;
-        let w = wp[wi];
+        var w = wp[wi];
         while (true) {
-          const step = w & 7;
+          var step = w & 7;
           if (step === 0) break;
           w >>>= 3;
           if (step === 1) { pxFp = (pxFp - vxX) | 0; pyFp = (pyFp - vxY) | 0; }
@@ -4084,10 +4084,10 @@
           else if (step === 6) { pxFp = (pxFp + vzX) | 0; pyFp = (pyFp + vzY) | 0; }
           else continue;
 
-          const gx = pxFp >> 16;
-          const gy = pyFp >> 16;
+          var gx = pxFp >> 16;
+          var gy = pyFp >> 16;
           if (gx >= 0 && gx < CLUSTER_N && gy >= 0 && gy < CLUSTER_N) {
-            const off = gy * CLUSTER_N + gx;
+            var off = gy * CLUSTER_N + gx;
             if (density[off] < 255) density[off]++;
           }
         }
@@ -4101,7 +4101,7 @@
         this.pbRevealedLines = 0;
       } else {
         this.pbHidden = false;
-        let lines = 0;
+        var lines = 0;
         if (syncWord >= 0x1239) lines = 1;
         if (syncWord >= 0x123A) lines = 2;
         if (syncWord >= 0x123C) lines = 3;
@@ -4112,26 +4112,26 @@
       }
 
       this.pbBoltsFb.fill(0);
-      for (let bi = 0; bi < NUM_BOLTS; bi++) {
-        const b = this.bolts[bi];
-        let idx = b.head;
-        const stopIdx = (b.head + 7) & 7;
-        let z = b.z;
-        let segCol = 0;
-        let hitClip = false;
+      for (var bi = 0; bi < NUM_BOLTS; bi++) {
+        var b = this.bolts[bi];
+        var idx = b.head;
+        var stopIdx = (b.head + 7) & 7;
+        var z = b.z;
+        var segCol = 0;
+        var hitClip = false;
 
         while (idx !== stopIdx) {
-          const xA = b.px[idx], yA = b.py[idx];
+          var xA = b.px[idx], yA = b.py[idx];
           idx = (idx + 1) & 7;
-          const xB = b.px[idx], yB = b.py[idx];
+          var xB = b.px[idx], yB = b.py[idx];
 
           if (z <= 11) { hitClip = true; break; }
-          const sx0 = 160 + divTrunc(xA << 6, z);
-          const sy0 = 128 + divTrunc(yA << 6, z);
+          var sx0 = 160 + divTrunc(xA << 6, z);
+          var sy0 = 128 + divTrunc(yA << 6, z);
           z -= 11;
           if (z <= 0) { hitClip = true; break; }
-          const sx1 = 160 + divTrunc(xB << 6, z);
-          const sy1 = 128 + divTrunc(yB << 6, z);
+          var sx1 = 160 + divTrunc(xB << 6, z);
+          var sy1 = 128 + divTrunc(yB << 6, z);
 
           if (sx0 < 0 || sx0 >= 316 || sx1 < 0 || sx1 >= 316 ||
               sy0 < 0 || sy0 >= 256 || sy1 < 0 || sy1 >= 255) {
@@ -4143,15 +4143,15 @@
         }
 
         if (hitClip && !this.pbHidden) {
-          const oldHead = b.head;
-          const newHead = (oldHead + 7) & 7;
+          var oldHead = b.head;
+          var newHead = (oldHead + 7) & 7;
           b.head = newHead;
           b.z += 11;
 
-          const r = this._nextPbRand();
-          const jitter = r[2] & 1;
-          let nx = b.px[oldHead] + ((r[0] & 0x3F) - 0x20) + jitter;
-          let ny = b.py[oldHead] + ((r[1] & 0x3F) - 0x20) + jitter;
+          var r = this._nextPbRand();
+          var jitter = r[2] & 1;
+          var nx = b.px[oldHead] + ((r[0] & 0x3F) - 0x20) + jitter;
+          var ny = b.py[oldHead] + ((r[1] & 0x3F) - 0x20) + jitter;
           if (nx < -150) nx += 32;
           if (nx > 150) nx -= 32;
           if (ny < -150) ny += 32;
@@ -4169,45 +4169,45 @@
         return;
       }
 
-      const fadeStep = this.vbl < 16 ? this.vbl : 16;
-      const pal = this.palettes[this.palIdx];
-      const bgLive = this.bgLive;
-      for (let i = 0; i < 4; i++) bgLive[i] = fadeFromWhiteAbgr(this.bgPal[i], fadeStep);
+      var fadeStep = this.vbl < 16 ? this.vbl : 16;
+      var pal = this.palettes[this.palIdx];
+      var bgLive = this.bgLive;
+      for (var i = 0; i < 4; i++) bgLive[i] = fadeFromWhiteAbgr(this.bgPal[i], fadeStep);
 
-      const slideRem = this.vbl < 350 ? 350 - this.vbl : 0;
-      const capXSlide = Math.min(344, (slideRem * slideRem) >>> 4);
-      const clX0 = 66;
-      const clY0 = this.clusterY0;
-      const bgRaw = this.bgRaw;
-      const capRaw = this.capRaw;
-      const density = this.density;
+      var slideRem = this.vbl < 350 ? 350 - this.vbl : 0;
+      var capXSlide = Math.min(344, (slideRem * slideRem) >>> 4);
+      var clX0 = 66;
+      var clY0 = this.clusterY0;
+      var bgRaw = this.bgRaw;
+      var capRaw = this.capRaw;
+      var density = this.density;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const rowOff = sy * SRC_W;
-        const dstBase = dy * width;
-        const inCap = sy >= 13 && sy < 43;
-        const capY = inCap ? (sy - 13) * 352 : 0;
-        const inClY = sy >= clY0 && sy < clY0 + CLUSTER_N * 2;
-        const clRow = inClY ? (((sy - clY0) >> 1) * CLUSTER_N) : 0;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var rowOff = sy * SRC_W;
+        var dstBase = dy * width;
+        var inCap = sy >= 13 && sy < 43;
+        var capY = inCap ? (sy - 13) * 352 : 0;
+        var inClY = sy >= clY0 && sy < clY0 + CLUSTER_N * 2;
+        var clRow = inClY ? (((sy - clY0) >> 1) * CLUSTER_N) : 0;
 
-        for (let dx = 0; dx < width; dx++) {
-          const sx = ((dx * SRC_W) / width) | 0;
-          let col = bgLive[bgRaw[rowOff + sx] & 3];
+        for (var dx = 0; dx < width; dx++) {
+          var sx = ((dx * SRC_W) / width) | 0;
+          var col = bgLive[bgRaw[rowOff + sx] & 3];
 
           if (inClY && sx >= clX0 && sx < clX0 + CLUSTER_N * 2) {
-            const d = density[clRow + ((sx - clX0) >> 1)];
+            var d = density[clRow + ((sx - clX0) >> 1)];
             if (d > 0) {
-              const rawC = d >= 32 ? WHITE_ABGR : pal[d];
+              var rawC = d >= 32 ? WHITE_ABGR : pal[d];
               col = fadeStep < 16 ? fadeFromWhiteAbgr(rawC, fadeStep) : rawC;
             }
           }
 
           if (inCap) {
-            const hx = ((dx * HIRES_W) / width) | 0;
-            const cx = hx + capXSlide;
+            var hx = ((dx * HIRES_W) / width) | 0;
+            var cx = hx + capXSlide;
             if (cx < 352) {
-              const cv = capRaw[capY + cx];
+              var cv = capRaw[capY + cx];
               if (cv === 1) col = CAP_COL1;
               else if (cv === 2) col = CAP_COL2;
               else if (cv === 3) col = BLACK_ABGR;
@@ -4219,29 +4219,29 @@
     }
 
     _renderPhaseB(outFb, width, height) {
-      const revealYMax = (this.pbHidden || this.pbRevealedLines === 0)
+      var revealYMax = (this.pbHidden || this.pbRevealedLines === 0)
         ? 0
         : 56 + this.pbRevealedLines * 24;
-      const textLayer = this.pbTextLayer;
-      const boltsFb = this.pbBoltsFb;
+      var textLayer = this.pbTextLayer;
+      var boltsFb = this.pbBoltsFb;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const rowOff = sy * SRC_W;
-        const hRowOff = sy * HIRES_W;
-        const dstBase = dy * width;
-        const showText = sy < revealYMax;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var rowOff = sy * SRC_W;
+        var hRowOff = sy * HIRES_W;
+        var dstBase = dy * width;
+        var showText = sy < revealYMax;
 
-        for (let dx = 0; dx < width; dx++) {
+        for (var dx = 0; dx < width; dx++) {
           if (showText) {
-            const hx = ((dx * HIRES_W) / width) | 0;
-            const tv = textLayer[hRowOff + hx];
+            var hx = ((dx * HIRES_W) / width) | 0;
+            var tv = textLayer[hRowOff + hx];
             if (tv !== 0) {
               outFb[dstBase + dx] = PB_TEXT_PAL[tv & 3];
               continue;
             }
           }
-          const sx = ((dx * SRC_W) / width) | 0;
+          var sx = ((dx * SRC_W) / width) | 0;
           outFb[dstBase + dx] = PB_BLUE_PAL[boltsFb[rowOff + sx] & 7];
         }
       }
@@ -4289,24 +4289,24 @@
    *      `d1 = $02a8 -> hx = 84`.
    */
 
-  const GRID_W = 64;
-  const GRID_H = 128;
-  const GRID_N = GRID_W * GRID_H;
-  const RING_LEN = 16;
+  var GRID_W = 64;
+  var GRID_H = 128;
+  var GRID_N = GRID_W * GRID_H;
+  var RING_LEN = 16;
 
-  const SPR_W = 128;
-  const SPR_H = 32;
-  const SPR_Y0 = 214;
+  var SPR_W = 128;
+  var SPR_H = 32;
+  var SPR_Y0 = 214;
 
-  const BLACK_ABGR = packAbgr(0, 0, 0);
-  const SPR_PAL = new Uint32Array([
+  var BLACK_ABGR = packAbgr(0, 0, 0);
+  var SPR_PAL = new Uint32Array([
     0,
     packAbgr(0xEB, 0xEB, 0xEB),
     packAbgr(0x8F, 0x8F, 0x8F),
     packAbgr(0x00, 0x00, 0x00),
   ]);
 
-  const PHASE_VELS = [
+  var PHASE_VELS = [
     [-5, -2, 4, -3, -2, 1, -3, 2],
     [8, 13, 8, 5, 5, 9, 4, 12],
     [8, 13, 8, 5, 5, 9, 4, 12],
@@ -4317,15 +4317,15 @@
     [0, 0, 0, 0, 0, 0, 0, 0],
   ];
 
-  const INIT_CTRL = [
+  var INIT_CTRL = [
     [128, -128], [-128, -128], [-128, 128],
     [128, 127], [-128, 127], [-128, 383],
     [383, 127], [127, 127], [127, 383],
     [383, -128], [127, -128], [127, 128],
   ];
 
-  const CORNER_IDX = [1, 4, 7, 10];
-  const CORNER_BASE = [
+  var CORNER_IDX = [1, 4, 7, 10];
+  var CORNER_BASE = [
     [-128 + 50, -128 + 50],
     [-128 + 50, 127 - 50],
     [127 - 50, 127 - 50],
@@ -4333,14 +4333,14 @@
   ];
 
   function initCubic64(d0, d1, d2, d4) {
-    const sum = (d0 + d1 + d2) | 0;
-    const a = (sum - Math.imul(3, d4)) | 0;
-    const b = (-(d1 + sum - Math.imul(4, d4))) | 0;
-    const c = (d1 - d0) | 0;
-    const aS = a << 6;
-    const bS = b << 12;
-    const cS = c << 18;
-    const d3f = Math.imul(aS, 6);
+    var sum = (d0 + d1 + d2) | 0;
+    var a = (sum - Math.imul(3, d4)) | 0;
+    var b = (-(d1 + sum - Math.imul(4, d4))) | 0;
+    var c = (d1 - d0) | 0;
+    var aS = a << 6;
+    var bS = b << 12;
+    var cS = c << 18;
+    var d3f = Math.imul(aS, 6);
     return {
       f: d0 << 24,
       df: (cS + bS + aS) | 0,
@@ -4350,14 +4350,14 @@
   }
 
   function initCubic128(d0, d1, d2, d4) {
-    const sum = (d0 + d1 + d2) | 0;
-    const a = (sum - Math.imul(3, d4)) | 0;
-    const b = (-(d1 + sum - Math.imul(4, d4))) | 0;
-    const c = (d1 - d0) | 0;
-    const aS = a << 3;
-    const bS = b << 10;
-    const cS = c << 17;
-    const d3f = Math.imul(aS, 6);
+    var sum = (d0 + d1 + d2) | 0;
+    var a = (sum - Math.imul(3, d4)) | 0;
+    var b = (-(d1 + sum - Math.imul(4, d4))) | 0;
+    var c = (d1 - d0) | 0;
+    var aS = a << 3;
+    var bS = b << 10;
+    var cS = c << 17;
+    var d3f = Math.imul(aS, 6);
     return {
       f: d0 << 24,
       df: (cS + bS + aS) | 0,
@@ -4385,7 +4385,7 @@
       this.ringR = [];
       this.ringG = [];
       this.ringB = [];
-      for (let ri = 0; ri < RING_LEN; ri++) {
+      for (var ri = 0; ri < RING_LEN; ri++) {
         this.ringR.push(new Uint8Array(GRID_N));
         this.ringG.push(new Uint8Array(GRID_N));
         this.ringB.push(new Uint8Array(GRID_N));
@@ -4404,14 +4404,14 @@
     }
 
     reset() {
-      const raw = this.texRaw;
-      for (let i = 0; i < 65536; i++) {
-        const w = readU32LE(raw, i * 4);
+      var raw = this.texRaw;
+      for (var i = 0; i < 65536; i++) {
+        var w = readU32LE(raw, i * 4);
         this.texR[i] = (w >>> 20) & 0x0F;
         this.texB[i] = (w >>> 12) & 0x0F;
         this.texG[i] = w & 0x0F;
       }
-      for (let s = 0; s < RING_LEN; s++) {
+      for (var s = 0; s < RING_LEN; s++) {
         this.ringR[s].fill(0);
         this.ringG[s].fill(0);
         this.ringB[s].fill(0);
@@ -4434,98 +4434,98 @@
     }
 
     _renderWarperFrame() {
-      const cx = this.ctrlX, cy = this.ctrlY;
-      for (let i = 0; i < 12; i++) {
+      var cx = this.ctrlX, cy = this.ctrlY;
+      for (var i = 0; i < 12; i++) {
         cx[i] = INIT_CTRL[i][0];
         cy[i] = INIT_CTRL[i][1];
       }
 
-      const amp = 50;
-      for (let ci = 0; ci < 4; ci++) {
-        const p0 = ((this.phases[ci * 2] & 0xFFFF) >>> 1) & 0x7FF;
-        const p1 = ((this.phases[ci * 2 + 1] & 0xFFFF) >>> 1) & 0x7FF;
+      var amp = 50;
+      for (var ci = 0; ci < 4; ci++) {
+        var p0 = ((this.phases[ci * 2] & 0xFFFF) >>> 1) & 0x7FF;
+        var p1 = ((this.phases[ci * 2 + 1] & 0xFFFF) >>> 1) & 0x7FF;
         cx[CORNER_IDX[ci]] = CORNER_BASE[ci][0] + ((sinQ8(p0) * amp) >> 8);
         cy[CORNER_IDX[ci]] = CORNER_BASE[ci][1] + ((sinQ8(p1) * amp) >> 8);
       }
 
-      const ra = (this.rotAngle >> 1) & 0x7FF;
-      const sinR = sinQ8(ra);
-      const cosR = cosQ8(ra);
-      const sc = this.scale;
-      const qX = this.qX, qY = this.qY;
-      for (let i = 0; i < 12; i++) {
-        const rx = (cx[i] * cosR - cy[i] * sinR) >> 8;
-        const ry = (cx[i] * sinR + cy[i] * cosR) >> 8;
+      var ra = (this.rotAngle >> 1) & 0x7FF;
+      var sinR = sinQ8(ra);
+      var cosR = cosQ8(ra);
+      var sc = this.scale;
+      var qX = this.qX, qY = this.qY;
+      for (var i = 0; i < 12; i++) {
+        var rx = (cx[i] * cosR - cy[i] * sinR) >> 8;
+        var ry = (cx[i] * sinR + cy[i] * cosR) >> 8;
         qX[i] = ((rx * sc) >> 8) + 128;
         qY[i] = (ry * sc) >> 8;
       }
 
-      const vTop = initCubic64(qX[1], qX[0], qX[9], qX[10]);
-      let vTopTanV = (qX[2] - qX[1]) << 16;
-      const vTopTanS = ((qX[11] - qX[10] - (qX[2] - qX[1])) << 16) >> 6;
-      let vBotTanV = (qX[5] - qX[4]) << 16;
-      const vBotTanS = ((qX[8] - qX[7] - (qX[5] - qX[4])) << 16) >> 6;
-      const vBot = initCubic64(qX[4], qX[3], qX[6], qX[7]);
+      var vTop = initCubic64(qX[1], qX[0], qX[9], qX[10]);
+      var vTopTanV = (qX[2] - qX[1]) << 16;
+      var vTopTanS = ((qX[11] - qX[10] - (qX[2] - qX[1])) << 16) >> 6;
+      var vBotTanV = (qX[5] - qX[4]) << 16;
+      var vBotTanS = ((qX[8] - qX[7] - (qX[5] - qX[4])) << 16) >> 6;
+      var vBot = initCubic64(qX[4], qX[3], qX[6], qX[7]);
 
-      const uTop = initCubic64(qY[1], qY[0], qY[9], qY[10]);
-      let uTopTanV = (qY[2] - qY[1]) << 16;
-      const uTopTanS = ((qY[11] - qY[10] - (qY[2] - qY[1])) << 16) >> 6;
-      let uBotTanV = (qY[5] - qY[4]) << 16;
-      const uBotTanS = ((qY[8] - qY[7] - (qY[5] - qY[4])) << 16) >> 6;
-      const uBot = initCubic64(qY[4], qY[3], qY[6], qY[7]);
+      var uTop = initCubic64(qY[1], qY[0], qY[9], qY[10]);
+      var uTopTanV = (qY[2] - qY[1]) << 16;
+      var uTopTanS = ((qY[11] - qY[10] - (qY[2] - qY[1])) << 16) >> 6;
+      var uBotTanV = (qY[5] - qY[4]) << 16;
+      var uBotTanS = ((qY[8] - qY[7] - (qY[5] - qY[4])) << 16) >> 6;
+      var uBot = initCubic64(qY[4], qY[3], qY[6], qY[7]);
 
-      const slot = this.ringSlot;
+      var slot = this.ringSlot;
       this.ringSlot = (this.ringSlot + 1) & 15;
-      const rr = this.ringR[slot], rg = this.ringG[slot], rb = this.ringB[slot];
-      const sr = this.sumR, sg = this.sumG, sb = this.sumB;
-      const tr = this.texR, tg = this.texG, tb = this.texB;
-      const frameRgb = this.frameRgb;
+      var rr = this.ringR[slot], rg = this.ringG[slot], rb = this.ringB[slot];
+      var sr = this.sumR, sg = this.sumG, sb = this.sumB;
+      var tr = this.texR, tg = this.texG, tb = this.texB;
+      var frameRgb = this.frameRgb;
 
-      for (let gx = 0; gx < GRID_W; gx++) {
-        const vp0 = (vTop.f >>> 24) & 0xFF;
+      for (var gx = 0; gx < GRID_W; gx++) {
+        var vp0 = (vTop.f >>> 24) & 0xFF;
         stepCubic(vTop);
-        const vt0 = ((vTopTanV >> 16) << 16) >> 16;
+        var vt0 = ((vTopTanV >> 16) << 16) >> 16;
         vTopTanV = (vTopTanV + vTopTanS) | 0;
-        const vt1 = ((vBotTanV >> 16) << 16) >> 16;
+        var vt1 = ((vBotTanV >> 16) << 16) >> 16;
         vBotTanV = (vBotTanV + vBotTanS) | 0;
-        const vp3 = (vBot.f >>> 24) & 0xFF;
+        var vp3 = (vBot.f >>> 24) & 0xFF;
         stepCubic(vBot);
-        const vCol = initCubic128(vp0, vp0 + vt0, vt1 + vp3, vp3);
+        var vCol = initCubic128(vp0, vp0 + vt0, vt1 + vp3, vp3);
 
-        const up0 = v8Signed((uTop.f >>> 24) & 0xFF);
+        var up0 = v8Signed((uTop.f >>> 24) & 0xFF);
         stepCubic(uTop);
-        const ut0 = ((uTopTanV >> 16) << 16) >> 16;
+        var ut0 = ((uTopTanV >> 16) << 16) >> 16;
         uTopTanV = (uTopTanV + uTopTanS) | 0;
-        const ut1 = ((uBotTanV >> 16) << 16) >> 16;
+        var ut1 = ((uBotTanV >> 16) << 16) >> 16;
         uBotTanV = (uBotTanV + uBotTanS) | 0;
-        const up3 = v8Signed((uBot.f >>> 24) & 0xFF);
+        var up3 = v8Signed((uBot.f >>> 24) & 0xFF);
         stepCubic(uBot);
-        const uCol = initCubic128(up0, up0 + ut0, ut1 + up3, up3);
+        var uCol = initCubic128(up0, up0 + ut0, ut1 + up3, up3);
 
-        for (let gy = 0; gy < GRID_H; gy++) {
-          const uRow = ((uCol.f >>> 24) & 0xFF) ^ 0x80;
-          const vPx = (vCol.f >>> 24) & 0xFF;
-          const tidx = (uRow << 8) | vPx;
+        for (var gy = 0; gy < GRID_H; gy++) {
+          var uRow = ((uCol.f >>> 24) & 0xFF) ^ 0x80;
+          var vPx = (vCol.f >>> 24) & 0xFF;
+          var tidx = (uRow << 8) | vPx;
           stepCubic(uCol);
           stepCubic(vCol);
 
-          const nr = tr[tidx], ng = tg[tidx], nb = tb[tidx];
-          const p = gy * GRID_W + gx;
+          var nr = tr[tidx], ng = tg[tidx], nb = tb[tidx];
+          var p = gy * GRID_W + gx;
           sr[p] = sr[p] - rr[p] + nr;
           sg[p] = sg[p] - rg[p] + ng;
           sb[p] = sb[p] - rb[p] + nb;
           rr[p] = nr; rg[p] = ng; rb[p] = nb;
 
-          const r4 = (sr[p] >>> 4) & 0x0F;
-          const g4 = (sg[p] >>> 4) & 0x0F;
-          const b4 = (sb[p] >>> 4) & 0x0F;
+          var r4 = (sr[p] >>> 4) & 0x0F;
+          var g4 = (sg[p] >>> 4) & 0x0F;
+          var b4 = (sb[p] >>> 4) & 0x0F;
           frameRgb[p] = packAbgr(r4 * 17, g4 * 17, b4 * 17);
         }
       }
     }
 
     _updateSprite() {
-      let d0 = this.vRem - 0x36B;
+      var d0 = this.vRem - 0x36B;
       if (d0 < 0) d0 = -d0;
       if (d0 >= 0x2A3) return;
       d0 -= 0x23F;
@@ -4534,7 +4534,7 @@
         this.sprHx = 84; // exact `d1 = $02a8 -> (680 >> 1) - 256 = 84`
         return;
       }
-      const d1 = 0x2A8 - ((d0 * d0) >> 3);
+      var d1 = 0x2A8 - ((d0 * d0) >> 3);
       if (d1 < 0) {
         this.sprVisible = false;
         return;
@@ -4556,7 +4556,7 @@
           this.rotAngle += 8;
           if (this.dissolveRow > 0) {
             this.dissolveRow--;
-            const base = this.dissolveRow * 256;
+            var base = this.dissolveRow * 256;
             this.texR.fill(0, base, base + 256);
             this.texG.fill(0, base, base + 256);
             this.texB.fill(3, base, base + 256);
@@ -4564,9 +4564,9 @@
         }
       }
 
-      const seg = Math.min(7, this.vbl >>> 8);
-      const vels = PHASE_VELS[seg];
-      for (let i = 0; i < 8; i++) {
+      var seg = Math.min(7, this.vbl >>> 8);
+      var vels = PHASE_VELS[seg];
+      for (var i = 0; i < 8; i++) {
         this.phases[i] = (this.phases[i] + vels[i]) | 0;
       }
 
@@ -4581,13 +4581,13 @@
         return;
       }
 
-      const frameRgb = this.frameRgb;
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * 256) / height) | 0;
-        const gRow = (sy >>> 1) * GRID_W;
-        const dstBase = dy * width;
-        for (let dx = 0; dx < width; dx++) {
-          const sx = ((dx * 320) / width) | 0;
+      var frameRgb = this.frameRgb;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * 256) / height) | 0;
+        var gRow = (sy >>> 1) * GRID_W;
+        var dstBase = dy * width;
+        for (var dx = 0; dx < width; dx++) {
+          var sx = ((dx * 320) / width) | 0;
           outFb[dstBase + dx] = (sx < 32 || sx >= 288)
             ? BLACK_ABGR
             : frameRgb[gRow + ((sx - 32) >>> 2)];
@@ -4595,18 +4595,18 @@
       }
 
       if (this.sprVisible) {
-        const spr = this.spriteData;
-        const sprHx = this.sprHx;
-        for (let dy = 0; dy < height; dy++) {
-          const sy = ((dy * 256) / height) | 0;
+        var spr = this.spriteData;
+        var sprHx = this.sprHx;
+        for (var dy = 0; dy < height; dy++) {
+          var sy = ((dy * 256) / height) | 0;
           if (sy < SPR_Y0 || sy >= SPR_Y0 + SPR_H) continue;
-          const sprRow = (sy - SPR_Y0) * SPR_W;
-          const dstBase = dy * width;
-          for (let dx = 0; dx < width; dx++) {
-            const hx = ((dx * 640) / width) | 0;
-            const rx = hx - sprHx;
+          var sprRow = (sy - SPR_Y0) * SPR_W;
+          var dstBase = dy * width;
+          for (var dx = 0; dx < width; dx++) {
+            var hx = ((dx * 640) / width) | 0;
+            var rx = hx - sprHx;
             if (rx >= 0 && rx < SPR_W) {
-              const c = spr[sprRow + rx];
+              var c = spr[sprRow + rx];
               if (c !== 0) outFb[dstBase + dx] = SPR_PAL[c];
             }
           }
@@ -4656,7 +4656,7 @@
       this.centerPix = assets['part10_center.bin'];
       this.topPix = assets['part10_top.bin'];
       this.botPix = assets['part10_bot.bin'];
-      const palRaw = assets['part10_palettes.bin'];
+      var palRaw = assets['part10_palettes.bin'];
       this.centerPal = readAbgrPalette(palRaw, 32, 0);
       this.bannerPal = readAbgrPalette(palRaw, 4, 32 * 4);
       this.reset();
@@ -4673,40 +4673,40 @@
     }
 
     render(outFb, width, height) {
-      const bg = this.bannerPal[0];
-      const cPal = this.centerPal;
-      const bPal = this.bannerPal;
-      const cPix = this.centerPix;
-      const tPix = this.topPix;
-      const botPix = this.botPix;
+      var bg = this.bannerPal[0];
+      var cPal = this.centerPal;
+      var bPal = this.bannerPal;
+      var cPix = this.centerPix;
+      var tPix = this.topPix;
+      var botPix = this.botPix;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * 256) / height) | 0;
-        const dstBase = dy * width;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * 256) / height) | 0;
+        var dstBase = dy * width;
 
         if (sy >= 27 && sy < 46) {
           if (!this.showTop) {
             outFb.fill(bg, dstBase, dstBase + width);
           } else {
-            const row = (sy - 27) * 640;
-            for (let dx = 0; dx < width; dx++) {
-              const tx = ((dx * 640) / width) | 0;
+            var row = (sy - 27) * 640;
+            for (var dx = 0; dx < width; dx++) {
+              var tx = ((dx * 640) / width) | 0;
               outFb[dstBase + dx] = bPal[tPix[row + tx] & 3];
             }
           }
         } else if (sy >= 73 && sy < 180) {
-          const row = (sy - 73) * 320;
-          for (let dx = 0; dx < width; dx++) {
-            const cx = ((dx * 320) / width) | 0;
+          var row = (sy - 73) * 320;
+          for (var dx = 0; dx < width; dx++) {
+            var cx = ((dx * 320) / width) | 0;
             outFb[dstBase + dx] = cPal[cPix[row + cx] & 31];
           }
         } else if (sy >= 209 && sy < 228) {
           if (!this.showBot) {
             outFb.fill(bg, dstBase, dstBase + width);
           } else {
-            const row = (sy - 209) * 640;
-            for (let dx = 0; dx < width; dx++) {
-              const bx = ((dx * 640) / width) | 0;
+            var row = (sy - 209) * 640;
+            for (var dx = 0; dx < width; dx++) {
+              var bx = ((dx * 640) / width) | 0;
               outFb[dstBase + dx] = bPal[botPix[row + bx] & 3];
             }
           }
@@ -4773,15 +4773,15 @@
    *          than standard PAL `$2c`!
    */
 
-  const SRC_W = 320;
-  const SRC_H = 256;
-  const MAX_ROOM_VERTS = 256;
-  const MAX_ROOM_QUADS = 256;
-  const MAX_NODES_WORDS = 256; // 512 bytes covers all lamp nodes + 40 verts
-  const BLACK_ABGR = 0xFF000000;
+  var SRC_W = 320;
+  var SRC_H = 256;
+  var MAX_ROOM_VERTS = 256;
+  var MAX_ROOM_QUADS = 256;
+  var MAX_NODES_WORDS = 256; // 512 bytes covers all lamp nodes + 40 verts
+  var BLACK_ABGR = 0xFF000000;
 
   /** Exact 3 scenes from `10c_part @ 0x034e`, `0x039e`, and `0x0422`. */
-  const SCENES = [
+  var SCENES = [
     {
       rigTable: 0x28D4,
       rx: 0x00F0, ry: 0x0000, rz: 0x0000,
@@ -4813,7 +4813,7 @@
   ];
 
   /** Exact 18-entry 3-word floor-impact spin table from `10d @ 0x0e4c`: `[du, dv, dRoll]`. */
-  const SPIN_TBL = [
+  var SPIN_TBL = [
     [5, -3, 0],   [5, -6, 1],  [5, -6, 1],  [10, 3, 1],
     [10, 3, 1],   [10, 3, 1],  [8, 6, -1],  [8, 6, -1],
     [-4, 2, -1],  [-5, -3, 1], [5, -5, 1],  [5, -9, -1],
@@ -4822,55 +4822,55 @@
   ];
 
   function agaHiLoToAbgr(hi, lo) {
-    const r = (((hi >>> 8) & 0xF) << 4) | ((lo >>> 8) & 0xF);
-    const g = (((hi >>> 4) & 0xF) << 4) | ((lo >>> 4) & 0xF);
-    const b = ((hi & 0xF) << 4) | (lo & 0xF);
+    var r = (((hi >>> 8) & 0xF) << 4) | ((lo >>> 8) & 0xF);
+    var g = (((hi >>> 4) & 0xF) << 4) | ((lo >>> 4) & 0xF);
+    var b = ((hi & 0xF) << 4) | (lo & 0xF);
     return packAbgr(r, g, b);
   }
 
   /** Exact verbatim 68020 zero-multiply 3×3 rotation matrix from `10c_part @ 0x3b44..0x3c50`. */
   function buildCameraMat(rxIn, ryIn, rzIn) {
-    let d0 = (rxIn >> 1) & 0x7FF;
-    let d1 = (ryIn >> 1) & 0x7FF;
-    let d2 = (rzIn >> 1) & 0x7FF;
+    var d0 = (rxIn >> 1) & 0x7FF;
+    var d1 = (ryIn >> 1) & 0x7FF;
+    var d2 = (rzIn >> 1) & 0x7FF;
 
-    let d3 = (d0 - d1) & 0x7FF;
-    let d4 = (d0 + d2) & 0x7FF;
-    let d5 = (d0 - d2) & 0x7FF;
+    var d3 = (d0 - d1) & 0x7FF;
+    var d4 = (d0 + d2) & 0x7FF;
+    var d5 = (d0 - d2) & 0x7FF;
 
-    const a3 = d3;
-    const a4 = d4;
-    const a5 = d5;
+    var a3 = d3;
+    var a4 = d4;
+    var a5 = d5;
 
-    const d6 = (d3 - d2) & 0x7FF;
+    var d6 = (d3 - d2) & 0x7FF;
     d3 = (d3 + d2) & 0x7FF;
     d4 = (d4 + d1) & 0x7FF;
     d5 = (d5 + d1) & 0x7FF;
     d0 = (d0 + d1) & 0x7FF;
-    const a6 = d1;
+    var a6 = d1;
     d1 = (d1 - d2) & 0x7FF;
     d2 = (d2 + a6) & 0x7FF;
 
-    const r00 = (cosQ8(d2) + cosQ8(d1)) >> 1;
-    const r01 = (sinQ8(d1) - sinQ8(d2)) >> 1;
-    const r02 = -sinQ8(a6);
+    var r00 = (cosQ8(d2) + cosQ8(d1)) >> 1;
+    var r01 = (sinQ8(d1) - sinQ8(d2)) >> 1;
+    var r02 = -sinQ8(a6);
 
-    const r10 = (((cosQ8(d4) + cosQ8(d5) - cosQ8(d3) - cosQ8(d6)) >> 1) + sinQ8(a4) - sinQ8(a5)) >> 1;
-    const r11 = (((sinQ8(d5) + sinQ8(d3) - sinQ8(d4) - sinQ8(d6)) >> 1) + cosQ8(a4) + cosQ8(a5)) >> 1;
-    const r12 = (-sinQ8(d0) - sinQ8(a3)) >> 1;
+    var r10 = (((cosQ8(d4) + cosQ8(d5) - cosQ8(d3) - cosQ8(d6)) >> 1) + sinQ8(a4) - sinQ8(a5)) >> 1;
+    var r11 = (((sinQ8(d5) + sinQ8(d3) - sinQ8(d4) - sinQ8(d6)) >> 1) + cosQ8(a4) + cosQ8(a5)) >> 1;
+    var r12 = (-sinQ8(d0) - sinQ8(a3)) >> 1;
 
-    const r20 = (((sinQ8(d4) + sinQ8(d5) - sinQ8(d3) - sinQ8(d6)) >> 1) + cosQ8(a5) - cosQ8(a4)) >> 1;
-    const r21 = (((cosQ8(d4) - cosQ8(d5) - cosQ8(d3) + cosQ8(d6)) >> 1) + sinQ8(a4) + sinQ8(a5)) >> 1;
-    const r22 = (cosQ8(d0) + cosQ8(a3)) >> 1;
+    var r20 = (((sinQ8(d4) + sinQ8(d5) - sinQ8(d3) - sinQ8(d6)) >> 1) + cosQ8(a5) - cosQ8(a4)) >> 1;
+    var r21 = (((cosQ8(d4) - cosQ8(d5) - cosQ8(d3) + cosQ8(d6)) >> 1) + sinQ8(a4) + sinQ8(a5)) >> 1;
+    var r22 = (cosQ8(d0) + cosQ8(a3)) >> 1;
 
     return [r00, r01, r02, r10, r11, r12, r20, r21, r22];
   }
 
   function lerpAbgr(c0, c1, t) {
-    const inv = 128 - t;
-    const r = (abgrR(c0) * inv + abgrR(c1) * t) >>> 7;
-    const g = (abgrG(c0) * inv + abgrG(c1) * t) >>> 7;
-    const b = (abgrB(c0) * inv + abgrB(c1) * t) >>> 7;
+    var inv = 128 - t;
+    var r = (abgrR(c0) * inv + abgrR(c1) * t) >>> 7;
+    var g = (abgrG(c0) * inv + abgrG(c1) * t) >>> 7;
+    var b = (abgrB(c0) * inv + abgrB(c1) * t) >>> 7;
     return packAbgr(r, g, b);
   }
 
@@ -4886,13 +4886,13 @@
 
       // Extract exact 32-shade warm brown-to-cream Luxo lamp palette from `10c_part @ 0x94e8`
       this.lampPal = new Uint32Array(32);
-      for (let i = 0; i < 32; i++) {
-        const w = readU32BE(this.data11a, 0x94E8 + i * 4);
+      for (var i = 0; i < 32; i++) {
+        var w = readU32BE(this.data11a, 0x94E8 + i * 4);
         this.lampPal[i] = agaHiLoToAbgr((w >>> 16) & 0xFFFF, w & 0xFFFF);
       }
 
       // Load exact 10d initial silver palette, target Celtic swirl palette, and burgundy bg
-      const pal11bRaw = assets['part11b_palettes.bin'];
+      var pal11bRaw = assets['part11b_palettes.bin'];
       this.pal11bSilver = readAbgrPalette(pal11bRaw, 32, 0);
       this.pal11bColor = readAbgrPalette(pal11bRaw, 32, 32 * 4);
       this.bg11bPal = readAbgrPalette(pal11bRaw, 4, 64 * 4);
@@ -4900,64 +4900,64 @@
       // Precompute exact 3D face normal magnitudes (`norm_div`) for all 30 lamp faces (`10c_part @ 0x04d4..0x0552`)
       this.lampFaceNorm = new Int32Array(32);
       this.lampFaceNorm.fill(2048);
-      let foff = 0x3D00;
-      let fidx = 0;
+      var foff = 0x3D00;
+      var fidx = 0;
       while (fidx < 32) {
-        const grpCnt = readI16BE(this.data11a, foff);
+        var grpCnt = readI16BE(this.data11a, foff);
         foff += 2;
         if (grpCnt < 0) break;
-        for (let fi = 0; fi <= grpCnt && fidx < 32; fi++) {
-          const v0 = readU16BE(this.data11a, foff + 2);
-          const v1 = readU16BE(this.data11a, foff + 4);
-          const v2 = readU16BE(this.data11a, foff + 6);
-          const initDiv = readI16BE(this.data11a, foff + 12);
+        for (var fi = 0; fi <= grpCnt && fidx < 32; fi++) {
+          var v0 = readU16BE(this.data11a, foff + 2);
+          var v1 = readU16BE(this.data11a, foff + 4);
+          var v2 = readU16BE(this.data11a, foff + 6);
+          var initDiv = readI16BE(this.data11a, foff + 12);
           foff += 16;
 
-          const p0x = readI16BE(this.data11a, 0x303C + v0 * 6);
-          const p0y = readI16BE(this.data11a, 0x303C + v0 * 6 + 2);
-          const p0z = readI16BE(this.data11a, 0x303C + v0 * 6 + 4);
-          const p1x = readI16BE(this.data11a, 0x303C + v1 * 6);
-          const p1y = readI16BE(this.data11a, 0x303C + v1 * 6 + 2);
-          const p1z = readI16BE(this.data11a, 0x303C + v1 * 6 + 4);
-          const p2x = readI16BE(this.data11a, 0x303C + v2 * 6);
-          const p2y = readI16BE(this.data11a, 0x303C + v2 * 6 + 2);
-          const p2z = readI16BE(this.data11a, 0x303C + v2 * 6 + 4);
+          var p0x = readI16BE(this.data11a, 0x303C + v0 * 6);
+          var p0y = readI16BE(this.data11a, 0x303C + v0 * 6 + 2);
+          var p0z = readI16BE(this.data11a, 0x303C + v0 * 6 + 4);
+          var p1x = readI16BE(this.data11a, 0x303C + v1 * 6);
+          var p1y = readI16BE(this.data11a, 0x303C + v1 * 6 + 2);
+          var p1z = readI16BE(this.data11a, 0x303C + v1 * 6 + 4);
+          var p2x = readI16BE(this.data11a, 0x303C + v2 * 6);
+          var p2y = readI16BE(this.data11a, 0x303C + v2 * 6 + 2);
+          var p2z = readI16BE(this.data11a, 0x303C + v2 * 6 + 4);
 
-          const e1x = p1x - p0x, e1y = p1y - p0y, e1z = p1z - p0z;
-          const e2x = p2x - p0x, e2y = p2y - p0y, e2z = p2z - p0z;
-          const nx = e1y * e2z - e1z * e2y;
-          const ny = e1z * e2x - e1x * e2z;
-          const nz = e1x * e2y - e1y * e2x;
-          const area = isqrt(nx * nx + ny * ny + nz * nz);
+          var e1x = p1x - p0x, e1y = p1y - p0y, e1z = p1z - p0z;
+          var e2x = p2x - p0x, e2y = p2y - p0y, e2z = p2z - p0z;
+          var nx = e1y * e2z - e1z * e2y;
+          var ny = e1z * e2x - e1x * e2z;
+          var nz = e1x * e2y - e1y * e2x;
+          var area = isqrt(nx * nx + ny * ny + nz * nz);
           this.lampFaceNorm[fidx] = Math.max(1, area + initDiv);
           fidx++;
         }
       }
 
       // Load exact 104×104 Q8.8 (u, v) sphere UV table (`10d_decrunched @ 0xd518..0xf758`)
-      const uvRaw = assets['part11b_uv.bin'];
+      var uvRaw = assets['part11b_uv.bin'];
       this.sphU16 = new Int16Array(104 * 104);
       this.sphV16 = new Int16Array(104 * 104);
-      for (let i = 0; i < 104 * 104; i++) {
+      for (var i = 0; i < 104 * 104; i++) {
         this.sphU16[i] = readI16LE(uvRaw, i * 4);
         this.sphV16[i] = readI16LE(uvRaw, i * 4 + 2);
       }
 
       // Build exact 90°-rotated copy of 128×128 Celtic texture (`10d @ 0x0692..0x06e8`)
       this.tex90 = new Uint8Array(128 * 128);
-      for (let v = 0; v < 128; v++) {
-        for (let u = 0; u < 128; u++) {
+      for (var v = 0; v < 128; v++) {
+        for (var u = 0; u < 128; u++) {
           this.tex90[(v << 7) | u] = this.tex11b[((127 - u) << 7) | ((v + 64) & 127)];
         }
       }
 
       // Unpack exact 352×306 Bitplane-1 environment reflection map (`10d @ 0x08ac..0x08de`)
-      const envRaw = assets['part11b_env.bin'];
+      var envRaw = assets['part11b_env.bin'];
       this.envPairs = new Uint8Array(6732 * 8);
-      let epIdx = 0;
-      for (let wi = 0; wi < 6732; wi++) {
-        const w = readU16BE(envRaw, wi * 2);
-        for (let k = 0; k < 8; k++) {
+      var epIdx = 0;
+      for (var wi = 0; wi < 6732; wi++) {
+        var w = readU16BE(envRaw, wi * 2);
+        for (var k = 0; k < 8; k++) {
           this.envPairs[epIdx++] = (w >>> (14 - k * 2)) & 3;
         }
       }
@@ -5004,13 +5004,13 @@
 
     loadScene(idx) {
       this.sceneIdx = idx % 3;
-      const sc = SCENES[this.sceneIdx];
+      var sc = SCENES[this.sceneIdx];
       this.camMat = buildCameraMat(sc.rx, sc.ry, sc.rz);
       this.sceneDone = false;
       this.nodes.fill(0);
       this.lastOp4Cross = [0, 128, 0];
 
-      for (let k = 0; k < 14; k++) {
+      for (var k = 0; k < 14; k++) {
         this.rigPtrs[k] = readU32BE(this.data11a, sc.rigTable + k * 8);
         this.rigOps[k] = readU32BE(this.data11a, sc.rigTable + k * 8 + 4);
         this.splineFrames[k] = 0;
@@ -5026,54 +5026,54 @@
     }
 
     renderRoomMesh(voff, foff, focal, dxOff, dyOff, tx, ty, tz) {
-      const data = this.data11a;
-      const nv = Math.min(MAX_ROOM_VERTS, readU32BE(data, voff) + 1);
-      const nfRaw = readU32BE(data, foff) + 1;
-      const nq = Math.min(MAX_ROOM_QUADS, nfRaw >>> 1);
+      var data = this.data11a;
+      var nv = Math.min(MAX_ROOM_VERTS, readU32BE(data, voff) + 1);
+      var nfRaw = readU32BE(data, foff) + 1;
+      var nq = Math.min(MAX_ROOM_QUADS, nfRaw >>> 1);
 
-      const sx = new Int32Array(nv);
-      const sy = new Int32Array(nv);
-      const rxArr = new Int32Array(nv);
-      const ryArr = new Int32Array(nv);
-      const rzArr = new Int32Array(nv);
+      var sx = new Int32Array(nv);
+      var sy = new Int32Array(nv);
+      var rxArr = new Int32Array(nv);
+      var ryArr = new Int32Array(nv);
+      var rzArr = new Int32Array(nv);
 
-      const m = this.camMat;
+      var m = this.camMat;
       // Exact `10c_part` center: `0x05ae` `176` + `DDFSTRT=$30` (-16) + `BPLCON1=$55` (+5) = `165`.
-      const cxScr = 165 + dxOff;
-      const cyScr = 128 + dyOff;
+      var cxScr = 165 + dxOff;
+      var cyScr = 128 + dyOff;
 
-      for (let i = 0; i < nv; i++) {
-        const x0 = ((readI16BE(data, voff + 4 + i * 6) * 0x164) >> 8) + tx;
-        const y0 = ((readI16BE(data, voff + 4 + i * 6 + 2) * 0x164) >> 8) + 0x46 + ty;
-        const z0 = ((readI16BE(data, voff + 4 + i * 6 + 4) * 0x164) >> 8) + tz;
+      for (var i = 0; i < nv; i++) {
+        var x0 = ((readI16BE(data, voff + 4 + i * 6) * 0x164) >> 8) + tx;
+        var y0 = ((readI16BE(data, voff + 4 + i * 6 + 2) * 0x164) >> 8) + 0x46 + ty;
+        var z0 = ((readI16BE(data, voff + 4 + i * 6 + 4) * 0x164) >> 8) + tz;
 
-        const xr = (x0 * m[0] + y0 * m[1] + z0 * m[2]) >> 8;
-        const yr = (x0 * m[3] + y0 * m[4] + z0 * m[5]) >> 8;
-        const zr = (x0 * m[6] + y0 * m[7] + z0 * m[8]) >> 8;
+        var xr = (x0 * m[0] + y0 * m[1] + z0 * m[2]) >> 8;
+        var yr = (x0 * m[3] + y0 * m[4] + z0 * m[5]) >> 8;
+        var zr = (x0 * m[6] + y0 * m[7] + z0 * m[8]) >> 8;
 
         rxArr[i] = xr;
         ryArr[i] = yr;
         rzArr[i] = zr;
 
-        const denom = Math.max(64, zr + 0x5DC);
+        var denom = Math.max(64, zr + 0x5DC);
         sx[i] = cxScr + divTrunc(xr * focal, denom);
         sy[i] = cyScr + divTrunc(yr * focal, denom);
       }
 
-      const quads = new Array(nq);
-      for (let qi = 0; qi < nq; qi++) {
-        const q0 = readU16BE(data, foff + 4 + qi * 8);
-        const q1 = readU16BE(data, foff + 4 + qi * 8 + 2);
-        const q2 = readU16BE(data, foff + 4 + qi * 8 + 4);
-        const q3 = readU16BE(data, foff + 4 + qi * 8 + 6);
-        const avgZ = (rzArr[q0] + rzArr[q1] + rzArr[q2] + rzArr[q3]) >> 2;
+      var quads = new Array(nq);
+      for (var qi = 0; qi < nq; qi++) {
+        var q0 = readU16BE(data, foff + 4 + qi * 8);
+        var q1 = readU16BE(data, foff + 4 + qi * 8 + 2);
+        var q2 = readU16BE(data, foff + 4 + qi * 8 + 4);
+        var q3 = readU16BE(data, foff + 4 + qi * 8 + 6);
+        var avgZ = (rzArr[q0] + rzArr[q1] + rzArr[q2] + rzArr[q3]) >> 2;
         quads[qi] = { q0, q1, q2, q3, z: avgZ, checker: (qi & 1) !== 0 ? 4 : 0 };
       }
 
       // Painter's insertion sort back-to-front (largest Z first)
-      for (let i = 1; i < nq; i++) {
-        const key = quads[i];
-        let j = i;
+      for (var i = 1; i < nq; i++) {
+        var key = quads[i];
+        var j = i;
         while (j > 0 && quads[j - 1].z < key.z) {
           quads[j] = quads[j - 1];
           j--;
@@ -5081,22 +5081,22 @@
         quads[j] = key;
       }
 
-      const vc = new Int32Array(4);
-      for (let qi = 0; qi < nq; qi++) {
-        const q = quads[qi];
-        const v0 = q.q0, v1 = q.q1, v2 = q.q2, v3 = q.q3;
-        const dx1 = rxArr[v1] - rxArr[v0];
-        const dy1 = ryArr[v1] - ryArr[v0];
-        const dx2 = rxArr[v3] - rxArr[v0];
-        const dy2 = ryArr[v3] - ryArr[v0];
-        const areaAbs = Math.abs(dx1 * dy2 - dy1 * dx2);
-        const baseShade = divTrunc(areaAbs * 15, 4450) + 12 + q.checker;
+      var vc = new Int32Array(4);
+      for (var qi = 0; qi < nq; qi++) {
+        var q = quads[qi];
+        var v0 = q.q0, v1 = q.q1, v2 = q.q2, v3 = q.q3;
+        var dx1 = rxArr[v1] - rxArr[v0];
+        var dy1 = ryArr[v1] - ryArr[v0];
+        var dx2 = rxArr[v3] - rxArr[v0];
+        var dy2 = ryArr[v3] - ryArr[v0];
+        var areaAbs = Math.abs(dx1 * dy2 - dy1 * dx2);
+        var baseShade = divTrunc(areaAbs * 15, 4450) + 12 + q.checker;
 
-        const idxArr = [v0, v1, v2, v3];
-        for (let k = 0; k < 4; k++) {
-          const vi = idxArr[k];
-          const r2 = (rxArr[vi] * rxArr[vi] + ryArr[vi] * ryArr[vi] + rzArr[vi] * rzArr[vi]) >> 14;
-          const vig = Math.max(0, 32 - r2);
+        var idxArr = [v0, v1, v2, v3];
+        for (var k = 0; k < 4; k++) {
+          var vi = idxArr[k];
+          var r2 = (rxArr[vi] * rxArr[vi] + ryArr[vi] * ryArr[vi] + rzArr[vi] * rzArr[vi]) >> 14;
+          var vig = Math.max(0, 32 - r2);
           vc[k] = clamp((baseShade * vig) >> 5, 1, 31);
         }
 
@@ -5106,12 +5106,12 @@
     }
 
     getNode(byteOff) {
-      const wi = byteOff >>> 1;
+      var wi = byteOff >>> 1;
       return [this.nodes[wi], this.nodes[wi + 1], this.nodes[wi + 2]];
     }
 
     setNode(byteOff, v0, v1, v2) {
-      const wi = byteOff >>> 1;
+      var wi = byteOff >>> 1;
       this.nodes[wi] = v0;
       this.nodes[wi + 1] = v1;
       this.nodes[wi + 2] = v2;
@@ -5119,133 +5119,133 @@
 
     /** Executes the exact 6-opcode Luxo Lamp IK + Cubic Bézier Rig VM (`10c_part @ 0x2a32..0x3028`). */
     stepLampRig() {
-      const data = this.data11a;
-      for (let k = 0; k < 14; k++) {
-        const ptr = this.rigPtrs[k];
-        const op = this.rigOps[k];
+      var data = this.data11a;
+      for (var k = 0; k < 14; k++) {
+        var ptr = this.rigPtrs[k];
+        var op = this.rigOps[k];
 
         if (op === 0) {
           // Exact Cubic Bézier spline evaluation (`0x2f9e..0x3028`)
-          let cur = ptr;
+          var cur = ptr;
           while (true) {
             if (readU16BE(data, cur) === 0x8888) {
               this.sceneDone = true;
               break;
             }
-            const dur = readU16BE(data, cur + 2);
+            var dur = readU16BE(data, cur + 2);
             if (this.splineFrames[k] >= dur) {
               cur += 0x1E;
               this.rigPtrs[k] = cur;
               this.splineFrames[k] = 0;
               continue;
             }
-            const fr = this.splineFrames[k];
+            var fr = this.splineFrames[k];
             this.splineFrames[k] = fr + 1;
 
-            const tIdx = Math.min(255, Math.trunc((fr * 256) / Math.max(1, dur)));
-            const bOff = 0x8A5A + tIdx * 8;
-            const w0 = readI16BE(data, bOff);
-            const w1 = readI16BE(data, bOff + 2);
-            const w2 = readI16BE(data, bOff + 4);
-            const w3 = readI16BE(data, bOff + 6);
+            var tIdx = Math.min(255, Math.trunc((fr * 256) / Math.max(1, dur)));
+            var bOff = 0x8A5A + tIdx * 8;
+            var w0 = readI16BE(data, bOff);
+            var w1 = readI16BE(data, bOff + 2);
+            var w2 = readI16BE(data, bOff + 4);
+            var w3 = readI16BE(data, bOff + 6);
 
-            const p0x = readI16BE(data, cur + 6),  p0y = readI16BE(data, cur + 8),  p0z = readI16BE(data, cur + 10);
-            const t0x = readI16BE(data, cur + 12), t0y = readI16BE(data, cur + 14), t0z = readI16BE(data, cur + 16);
-            const t1x = readI16BE(data, cur + 18), t1y = readI16BE(data, cur + 20), t1z = readI16BE(data, cur + 22);
-            const p1x = readI16BE(data, cur + 24), p1y = readI16BE(data, cur + 26), p1z = readI16BE(data, cur + 28);
+            var p0x = readI16BE(data, cur + 6),  p0y = readI16BE(data, cur + 8),  p0z = readI16BE(data, cur + 10);
+            var t0x = readI16BE(data, cur + 12), t0y = readI16BE(data, cur + 14), t0z = readI16BE(data, cur + 16);
+            var t1x = readI16BE(data, cur + 18), t1y = readI16BE(data, cur + 20), t1z = readI16BE(data, cur + 22);
+            var p1x = readI16BE(data, cur + 24), p1y = readI16BE(data, cur + 26), p1z = readI16BE(data, cur + 28);
 
-            const c1x = p0x + t0x, c1y = p0y + t0y, c1z = p0z + t0z;
-            const c2x = p1x - t1x, c2y = p1y - t1y, c2z = p1z - t1z;
+            var c1x = p0x + t0x, c1y = p0y + t0y, c1z = p0z + t0z;
+            var c2x = p1x - t1x, c2y = p1y - t1y, c2z = p1z - t1z;
 
-            const ox = (p0x * w0 + c1x * w1 + c2x * w2 + p1x * w3) >> 15;
-            const oy = (p0y * w0 + c1y * w1 + c2y * w2 + p1y * w3) >> 15;
-            const oz = (p0z * w0 + c1z * w1 + c2z * w2 + p1z * w3) >> 15;
+            var ox = (p0x * w0 + c1x * w1 + c2x * w2 + p1x * w3) >> 15;
+            var oy = (p0y * w0 + c1y * w1 + c2y * w2 + p1y * w3) >> 15;
+            var oz = (p0z * w0 + c1z * w1 + c2z * w2 + p1z * w3) >> 15;
             this.setNode(readU16BE(data, cur + 4), ox, oy, oz);
             break;
           }
         } else if (op === 1) {
           // Exact 2-bone circle-intersection elbow IK (`0x2ed4..0x2f62`)
-          const off0 = readU16BE(data, ptr);
-          const off1 = readU16BE(data, ptr + 2);
-          const l2Sq = readI16BE(data, ptr + 4);
-          const l1Sq = readI16BE(data, ptr + 6);
-          const dst = readU16BE(data, ptr + 8);
+          var off0 = readU16BE(data, ptr);
+          var off1 = readU16BE(data, ptr + 2);
+          var l2Sq = readI16BE(data, ptr + 4);
+          var l1Sq = readI16BE(data, ptr + 6);
+          var dst = readU16BE(data, ptr + 8);
 
-          const p0 = this.getNode(off0);
-          const p1 = this.getNode(off1);
-          const dx = p1[0] - p0[0];
-          const dy = p1[1] - p0[1];
-          const d2 = Math.max(1, dx * dx + dy * dy);
-          const d5 = l1Sq - l2Sq + d2;
-          const twoD2 = d2 * 2;
+          var p0 = this.getNode(off0);
+          var p1 = this.getNode(off1);
+          var dx = p1[0] - p0[0];
+          var dy = p1[1] - p0[1];
+          var d2 = Math.max(1, dx * dx + dy * dy);
+          var d5 = l1Sq - l2Sq + d2;
+          var twoD2 = d2 * 2;
 
-          const mx = p0[0] + Math.trunc((dx * d5) / twoD2);
-          const my = p0[1] + Math.trunc((dy * d5) / twoD2);
-          const dist = Math.max(1, isqrt(d2));
-          const h2 = Math.max(0, l1Sq - Math.trunc((d5 * d5) / (twoD2 * 2)));
-          const h = isqrt(h2);
+          var mx = p0[0] + Math.trunc((dx * d5) / twoD2);
+          var my = p0[1] + Math.trunc((dy * d5) / twoD2);
+          var dist = Math.max(1, isqrt(d2));
+          var h2 = Math.max(0, l1Sq - Math.trunc((d5 * d5) / (twoD2 * 2)));
+          var h = isqrt(h2);
 
-          const ex = mx + Math.trunc((dy * h) / dist);
-          const ey = my + Math.trunc((-dx * h) / dist);
+          var ex = mx + Math.trunc((dy * h) / dist);
+          var ey = my + Math.trunc((-dx * h) / dist);
           this.setNode(dst, ex, ey, p0[2]);
         } else if (op === 2) {
           // Exact orthonormal basis frame + cuboid local-to-world transform (`0x2ade..0x2cb0`)
-          const origOff = readU16BE(data, ptr);
-          const vOff = readU16BE(data, ptr + 2);
-          const vCnt = readU16BE(data, ptr + 4) + 1;
-          const uOff = readU16BE(data, ptr + 6);
-          const uRef = readI16BE(data, ptr + 8);
-          const v1Off = readU16BE(data, ptr + 10);
-          const v1Ref = readI16BE(data, ptr + 12);
+          var origOff = readU16BE(data, ptr);
+          var vOff = readU16BE(data, ptr + 2);
+          var vCnt = readU16BE(data, ptr + 4) + 1;
+          var uOff = readU16BE(data, ptr + 6);
+          var uRef = readI16BE(data, ptr + 8);
+          var v1Off = readU16BE(data, ptr + 10);
+          var v1Ref = readI16BE(data, ptr + 12);
 
-          let u = this.getNode(uOff);
+          var u = this.getNode(uOff);
           if (uRef >= 0) {
-            const r = this.getNode(uRef);
+            var r = this.getNode(uRef);
             u = [u[0] - r[0], u[1] - r[1], u[2] - r[2]];
           }
-          let v1 = this.getNode(v1Off);
+          var v1 = this.getNode(v1Off);
           if (v1Ref >= 0) {
-            const r = this.getNode(v1Ref);
+            var r = this.getNode(v1Ref);
             v1 = [v1[0] - r[0], v1[1] - r[1], v1[2] - r[2]];
           }
 
-          const uLen = Math.max(1, isqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+          var uLen = Math.max(1, isqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
           u = [divTrunc(u[0] * 128, uLen), divTrunc(u[1] * 128, uLen), divTrunc(u[2] * 128, uLen)];
           this.setNode(uOff, u[0], u[1], u[2]);
 
-          let w = [
+          var w = [
             u[1] * v1[2] - u[2] * v1[1],
             u[2] * v1[0] - u[0] * v1[2],
             u[0] * v1[1] - u[1] * v1[0],
           ];
-          const wLen = Math.max(1, isqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
+          var wLen = Math.max(1, isqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]));
           w = [divTrunc(w[0] * 128, wLen), divTrunc(w[1] * 128, wLen), divTrunc(w[2] * 128, wLen)];
           this.setNode(v1Off, w[0], w[1], w[2]);
 
-          const t = [
+          var t = [
             (u[1] * w[2] - u[2] * w[1]) >> 7,
             (u[2] * w[0] - u[0] * w[2]) >> 7,
             (u[0] * w[1] - u[1] * w[0]) >> 7,
           ];
 
-          const orig = this.getNode(origOff);
-          for (let vi = 0; vi < vCnt; vi++) {
-            const bo = vOff + vi * 6;
-            const lx = readI16BE(data, 0x302A + bo);
-            const ly = readI16BE(data, 0x302A + bo + 2);
-            const lz = readI16BE(data, 0x302A + bo + 4);
-            const wx = orig[0] + ((lx * u[0] + ly * w[0] + lz * t[0]) >> 7);
-            const wy = orig[1] + ((lx * u[1] + ly * w[1] + lz * t[1]) >> 7);
-            const wz = orig[2] + ((lx * u[2] + ly * w[2] + lz * t[2]) >> 7);
+          var orig = this.getNode(origOff);
+          for (var vi = 0; vi < vCnt; vi++) {
+            var bo = vOff + vi * 6;
+            var lx = readI16BE(data, 0x302A + bo);
+            var ly = readI16BE(data, 0x302A + bo + 2);
+            var lz = readI16BE(data, 0x302A + bo + 4);
+            var wx = orig[0] + ((lx * u[0] + ly * w[0] + lz * t[0]) >> 7);
+            var wy = orig[1] + ((lx * u[1] + ly * w[1] + lz * t[1]) >> 7);
+            var wz = orig[2] + ((lx * u[2] + ly * w[2] + lz * t[2]) >> 7);
             this.setNode(bo, wx, wy, wz);
           }
         } else if (op === 3) {
           // Exact copy static lamp nodes from `0x302a` (`0x2aac..0x2adc`)
-          let p = ptr;
+          var p = ptr;
           while (readU16BE(data, p) !== 0x8888) {
-            const src = readU16BE(data, p);
-            const dstRaw = readU16BE(data, p + 2);
-            const dst = dstRaw === 0xFFFF ? src : dstRaw;
+            var src = readU16BE(data, p);
+            var dstRaw = readU16BE(data, p + 2);
+            var dst = dstRaw === 0xFFFF ? src : dstRaw;
             this.setNode(
               dst,
               readI16BE(data, 0x302A + src),
@@ -5256,67 +5256,67 @@
           }
         } else if (op === 4) {
           // Exact world orientation transform on all 40 lamp vertices (`0x2cb2..0x2eaa`)
-          const origOff = readU16BE(data, ptr);
-          const uOff = readU16BE(data, ptr + 2);
-          const uRef = readI16BE(data, ptr + 4);
-          const v1Off = readU16BE(data, ptr + 6);
-          const v1Ref = readI16BE(data, ptr + 8);
+          var origOff = readU16BE(data, ptr);
+          var uOff = readU16BE(data, ptr + 2);
+          var uRef = readI16BE(data, ptr + 4);
+          var v1Off = readU16BE(data, ptr + 6);
+          var v1Ref = readI16BE(data, ptr + 8);
 
-          let u = this.getNode(uOff);
+          var u = this.getNode(uOff);
           if (uRef >= 0) {
-            const r = this.getNode(uRef);
+            var r = this.getNode(uRef);
             u = [u[0] - r[0], u[1] - r[1], u[2] - r[2]];
           }
-          let v1 = this.getNode(v1Off);
+          var v1 = this.getNode(v1Off);
           if (v1Ref >= 0) {
-            const r = this.getNode(v1Ref);
+            var r = this.getNode(v1Ref);
             v1 = [v1[0] - r[0], v1[1] - r[1], v1[2] - r[2]];
           }
 
-          const uLen = Math.max(1, isqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+          var uLen = Math.max(1, isqrt(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
           u = [divTrunc(u[0] * 128, uLen), divTrunc(u[1] * 128, uLen), divTrunc(u[2] * 128, uLen)];
 
-          let w = [
+          var w = [
             u[1] * v1[2] - u[2] * v1[1],
             u[2] * v1[0] - u[0] * v1[2],
             u[0] * v1[1] - u[1] * v1[0],
           ];
-          let w2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+          var w2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
           if (w2 === 0) {
             w = this.lastOp4Cross;
             w2 = Math.max(1, w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
           } else {
             this.lastOp4Cross = w;
           }
-          const wLen = Math.max(1, isqrt(w2));
+          var wLen = Math.max(1, isqrt(w2));
           w = [divTrunc(w[0] * 128, wLen), divTrunc(w[1] * 128, wLen), divTrunc(w[2] * 128, wLen)];
 
-          const t = [
+          var t = [
             (u[1] * w[2] - u[2] * w[1]) >> 7,
             (u[2] * w[0] - u[0] * w[2]) >> 7,
             (u[0] * w[1] - u[1] * w[0]) >> 7,
           ];
 
-          const orig = this.getNode(origOff);
-          for (let vi = 0; vi < 40; vi++) {
-            const bo = 18 + vi * 6;
-            const p = this.getNode(bo);
-            const dx = p[0] - orig[0];
-            const dy = p[1] - orig[1];
-            const dz = p[2] - orig[2];
-            const wx = orig[0] + ((dx * u[0] + dy * t[0] + dz * w[0]) >> 7);
-            const wy = orig[1] + ((dx * u[1] + dy * t[1] + dz * w[1]) >> 7);
-            const wz = orig[2] + ((dx * u[2] + dy * t[2] + dz * w[2]) >> 7);
+          var orig = this.getNode(origOff);
+          for (var vi = 0; vi < 40; vi++) {
+            var bo = 18 + vi * 6;
+            var p = this.getNode(bo);
+            var dx = p[0] - orig[0];
+            var dy = p[1] - orig[1];
+            var dz = p[2] - orig[2];
+            var wx = orig[0] + ((dx * u[0] + dy * t[0] + dz * w[0]) >> 7);
+            var wy = orig[1] + ((dx * u[1] + dy * t[1] + dz * w[1]) >> 7);
+            var wz = orig[2] + ((dx * u[2] + dy * t[2] + dz * w[2]) >> 7);
             this.setNode(bo, wx, wy, wz);
           }
         } else if (op === 5) {
           // Exact X/Z offset add (`0x2a90..0x2aaa`)
-          let p = ptr;
+          var p = ptr;
           while (readU16BE(data, p) !== 0x8888) {
-            const src = readU16BE(data, p);
-            const dst = readU16BE(data, p + 2);
-            const s = this.getNode(src);
-            const d = this.getNode(dst);
+            var src = readU16BE(data, p);
+            var dst = readU16BE(data, p + 2);
+            var s = this.getNode(src);
+            var d = this.getNode(dst);
             this.setNode(dst, d[0] + s[0], d[1], d[2] + s[2]);
             p += 4;
           }
@@ -5327,55 +5327,55 @@
     renderLampOverlay() {
       this.canvas.set(this.roomBg);
 
-      const data = this.data11a;
-      const sc = SCENES[this.sceneIdx];
-      const m = this.camMat;
-      const cxScr = 165 + sc.dxOff;
-      const cyScr = 128 + sc.dyOff;
+      var data = this.data11a;
+      var sc = SCENES[this.sceneIdx];
+      var m = this.camMat;
+      var cxScr = 165 + sc.dxOff;
+      var cyScr = 128 + sc.dyOff;
 
-      const px = new Int32Array(40);
-      const py = new Int32Array(40);
-      const pz = new Int32Array(40);
-      const vx = new Int32Array(40);
-      const vy = new Int32Array(40);
+      var px = new Int32Array(40);
+      var py = new Int32Array(40);
+      var pz = new Int32Array(40);
+      var vx = new Int32Array(40);
+      var vy = new Int32Array(40);
 
-      for (let i = 0; i < 40; i++) {
-        const p = this.getNode(18 + i * 6);
-        const xr = (p[0] * m[0] + p[1] * m[1] + p[2] * m[2]) >> 8;
-        const yr = (p[0] * m[3] + p[1] * m[4] + p[2] * m[5]) >> 8;
-        const zr = (p[0] * m[6] + p[1] * m[7] + p[2] * m[8]) >> 8;
+      for (var i = 0; i < 40; i++) {
+        var p = this.getNode(18 + i * 6);
+        var xr = (p[0] * m[0] + p[1] * m[1] + p[2] * m[2]) >> 8;
+        var yr = (p[0] * m[3] + p[1] * m[4] + p[2] * m[5]) >> 8;
+        var zr = (p[0] * m[6] + p[1] * m[7] + p[2] * m[8]) >> 8;
 
         vx[i] = xr;
         vy[i] = yr;
         pz[i] = zr;
-        const denom = Math.max(64, zr + 0x5DC);
+        var denom = Math.max(64, zr + 0x5DC);
         px[i] = cxScr + divTrunc(xr * sc.focal, denom);
         py[i] = cyScr + divTrunc(yr * sc.focal, denom);
       }
 
-      const drawList = [];
-      let foff = 0x3D00;
-      let fidx = 0;
+      var drawList = [];
+      var foff = 0x3D00;
+      var fidx = 0;
       while (drawList.length < 32 && fidx < 32) {
-        const grpCnt = readI16BE(data, foff);
+        var grpCnt = readI16BE(data, foff);
         foff += 2;
         if (grpCnt < 0) break;
-        for (let fi = 0; fi <= grpCnt && fidx < 32; fi++) {
-          const v0 = readU16BE(data, foff + 2);
-          const v1 = readU16BE(data, foff + 4);
-          const v2 = readU16BE(data, foff + 6);
-          const v3 = readU16BE(data, foff + 8);
-          const normDiv = this.lampFaceNorm[fidx];
+        for (var fi = 0; fi <= grpCnt && fidx < 32; fi++) {
+          var v0 = readU16BE(data, foff + 2);
+          var v1 = readU16BE(data, foff + 4);
+          var v2 = readU16BE(data, foff + 6);
+          var v3 = readU16BE(data, foff + 8);
+          var normDiv = this.lampFaceNorm[fidx];
           foff += 16;
           fidx++;
 
           if (v0 >= 40 || v1 >= 40 || v2 >= 40 || v3 >= 40) continue;
 
-          const crossScr = (px[v1] - px[v0]) * (py[v2] - py[v0]) - (py[v1] - py[v0]) * (px[v2] - px[v0]);
+          var crossScr = (px[v1] - px[v0]) * (py[v2] - py[v0]) - (py[v1] - py[v0]) * (px[v2] - px[v0]);
           if (crossScr >= 0) continue;
 
-          const crossV = (vx[v1] - vx[v0]) * (vy[v2] - vy[v0]) - (vy[v1] - vy[v0]) * (vx[v2] - vx[v0]);
-          const shade = clamp(divTrunc(-crossV * 31, normDiv), 1, 31);
+          var crossV = (vx[v1] - vx[v0]) * (vy[v2] - vy[v0]) - (vy[v1] - vy[v0]) * (vx[v2] - vx[v0]);
+          var shade = clamp(divTrunc(-crossV * 31, normDiv), 1, 31);
 
           drawList.push({
             x0: px[v0], x1: px[v1], x2: px[v2], x3: px[v3],
@@ -5387,9 +5387,9 @@
       }
 
       // Painter's sort back-to-front
-      for (let i = 1; i < drawList.length; i++) {
-        const key = drawList[i];
-        let j = i;
+      for (var i = 1; i < drawList.length; i++) {
+        var key = drawList[i];
+        var j = i;
         while (j > 0 && drawList[j - 1].z < key.z) {
           drawList[j] = drawList[j - 1];
           j--;
@@ -5397,8 +5397,8 @@
         drawList[j] = key;
       }
 
-      for (let i = 0; i < drawList.length; i++) {
-        const q = drawList[i];
+      for (var i = 0; i < drawList.length; i++) {
+        var q = drawList[i];
         this.drawFlatTri(q.x0, q.y0, q.x1, q.y1, q.x2, q.y2, q.col);
         this.drawFlatTri(q.x0, q.y0, q.x2, q.y2, q.x3, q.y3, q.col);
       }
@@ -5434,24 +5434,24 @@
     }
 
     drawGouraudTri(dst, x0, y0, c0, x1, y1, c1, x2, y2, c2) {
-      let t;
+      var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = c0; c0 = c1; c1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; t = c1; c1 = c2; c2 = t; }
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = c0; c0 = c1; c1 = t; }
       if (y0 === y2) return;
 
-      const yStart = Math.max(0, y0);
-      const yEnd = Math.min(SRC_H - 1, y2);
-      const dy02 = y2 - y0;
-      const dy01 = y1 - y0;
-      const dy12 = y2 - y1;
-      const pal = this.pal11a;
+      var yStart = Math.max(0, y0);
+      var yEnd = Math.min(SRC_H - 1, y2);
+      var dy02 = y2 - y0;
+      var dy01 = y1 - y0;
+      var dy12 = y2 - y1;
+      var pal = this.pal11a;
 
-      for (let y = yStart; y <= yEnd; y++) {
-        const xa = x0 + divTrunc((x2 - x0) * (y - y0), dy02);
-        const ca = c0 + divTrunc((c2 - c0) * (y - y0), dy02);
+      for (var y = yStart; y <= yEnd; y++) {
+        var xa = x0 + divTrunc((x2 - x0) * (y - y0), dy02);
+        var ca = c0 + divTrunc((c2 - c0) * (y - y0), dy02);
 
-        let xb, cb;
+        var xb, cb;
         if (y < y1 && dy01 > 0) {
           xb = x0 + divTrunc((x1 - x0) * (y - y0), dy01);
           cb = c0 + divTrunc((c1 - c0) * (y - y0), dy01);
@@ -5463,39 +5463,39 @@
           cb = c1;
         }
 
-        let lx = xa, rx = xb, lc = ca, rc = cb;
+        var lx = xa, rx = xb, lc = ca, rc = cb;
         if (lx > rx) { t = lx; lx = rx; rx = t; t = lc; lc = rc; rc = t; }
         if (rx < 0 || lx >= SRC_W) continue;
 
-        const span = Math.max(1, rx - lx);
-        const cx0 = Math.max(0, lx);
-        const cx1 = Math.min(SRC_W - 1, rx);
-        const rowBase = y * SRC_W;
+        var span = Math.max(1, rx - lx);
+        var cx0 = Math.max(0, lx);
+        var cx1 = Math.min(SRC_W - 1, rx);
+        var rowBase = y * SRC_W;
 
-        for (let x = cx0; x <= cx1; x++) {
-          const ci = clamp(lc + divTrunc((rc - lc) * (x - lx), span), 1, 31);
+        for (var x = cx0; x <= cx1; x++) {
+          var ci = clamp(lc + divTrunc((rc - lc) * (x - lx), span), 1, 31);
           dst[rowBase + x] = pal[ci];
         }
       }
     }
 
     drawFlatTri(x0, y0, x1, y1, x2, y2, col) {
-      let t;
+      var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; }
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
       if (y0 === y2) return;
 
-      const yStart = Math.max(0, y0);
-      const yEnd = Math.min(SRC_H - 1, y2);
-      const dy02 = y2 - y0;
-      const dy01 = y1 - y0;
-      const dy12 = y2 - y1;
-      const canvas = this.canvas;
+      var yStart = Math.max(0, y0);
+      var yEnd = Math.min(SRC_H - 1, y2);
+      var dy02 = y2 - y0;
+      var dy01 = y1 - y0;
+      var dy12 = y2 - y1;
+      var canvas = this.canvas;
 
-      for (let y = yStart; y <= yEnd; y++) {
-        const xa = x0 + divTrunc((x2 - x0) * (y - y0), dy02);
-        let xb;
+      for (var y = yStart; y <= yEnd; y++) {
+        var xa = x0 + divTrunc((x2 - x0) * (y - y0), dy02);
+        var xb;
         if (y < y1 && dy01 > 0) {
           xb = x0 + divTrunc((x1 - x0) * (y - y0), dy01);
         } else if (dy12 > 0) {
@@ -5504,59 +5504,59 @@
           xb = x1;
         }
 
-        const lx = Math.max(0, Math.min(xa, xb));
-        const rx = Math.min(SRC_W - 1, Math.max(xa, xb));
+        var lx = Math.max(0, Math.min(xa, xb));
+        var rx = Math.min(SRC_W - 1, Math.max(xa, xb));
         if (lx <= rx) {
-          const rowBase = y * SRC_W;
+          var rowBase = y * SRC_W;
           canvas.fill(col, rowBase + lx, rowBase + rx + 1);
         }
       }
     }
 
     renderTexturedSphere() {
-      const d5 = this.sphereVbl;
-      const colorT = d5 <= 0xE1 ? 0 : (d5 < 0x102 ? (d5 - 0xE1) * 4 : 128);
+      var d5 = this.sphereVbl;
+      var colorT = d5 <= 0xE1 ? 0 : (d5 < 0x102 ? (d5 - 0xE1) * 4 : 128);
 
-      const bgLive = this.bgLive;
-      for (let i = 0; i < 4; i++) {
+      var bgLive = this.bgLive;
+      for (var i = 0; i < 4; i++) {
         bgLive[i] = lerpAbgr(BLACK_ABGR, this.bg11bPal[i], colorT);
       }
 
       // `10d @ 0x1074`: `DIWSTRT = $2b81` (1 scanline above standard PAL `$2c` -> shift up by 1 row).
-      const canvas = this.canvas;
-      const bg11b = this.bg11b;
-      for (let sy = 0; sy < SRC_H; sy++) {
-        const srcY = sy + 1 < SRC_H ? sy + 1 : SRC_H - 1;
-        const dstBase = sy * SRC_W;
-        const srcBase = srcY * SRC_W;
-        for (let sx = 0; sx < SRC_W; sx++) {
+      var canvas = this.canvas;
+      var bg11b = this.bg11b;
+      for (var sy = 0; sy < SRC_H; sy++) {
+        var srcY = sy + 1 < SRC_H ? sy + 1 : SRC_H - 1;
+        var dstBase = sy * SRC_W;
+        var srcBase = srcY * SRC_W;
+        for (var sx = 0; sx < SRC_W; sx++) {
           canvas[dstBase + sx] = bgLive[bg11b[srcBase + sx] & 3];
         }
       }
 
       // Build live 8-bank × 32-color Phong palette (`10d @ 0x0ab0..0x0b16`)
-      const banks = this.banks;
-      for (let bank = 0; bank < 8; bank++) {
-        const bright = bank === 0 ? 0 : (128 - (7 - bank) * 18);
-        const bOff = bank * 32;
-        for (let c = 0; c < 32; c++) {
-          const base = lerpAbgr(this.pal11bSilver[c], this.pal11bColor[c], colorT);
-          const r = (abgrR(base) * bright) >>> 7;
-          const g = (abgrG(base) * bright) >>> 7;
-          const b = (abgrB(base) * bright) >>> 7;
+      var banks = this.banks;
+      for (var bank = 0; bank < 8; bank++) {
+        var bright = bank === 0 ? 0 : (128 - (7 - bank) * 18);
+        var bOff = bank * 32;
+        for (var c = 0; c < 32; c++) {
+          var base = lerpAbgr(this.pal11bSilver[c], this.pal11bColor[c], colorT);
+          var r = (abgrR(base) * bright) >>> 7;
+          var g = (abgrG(base) * bright) >>> 7;
+          var b = (abgrB(base) * bright) >>> 7;
           banks[bOff + c] = packAbgr(r, g, b);
         }
       }
 
       // Exact 10d @ 0x0150..0x01b8 snappy ping-pong X + parabolic gravity Y bounce physics
-      const xm = (d5 % 176) - 88;
-      const xRaw = Math.abs(xm);
-      const cxOff = xRaw * 2 - 32;
+      var xm = (d5 % 176) - 88;
+      var xRaw = Math.abs(xm);
+      var cxOff = xRaw * 2 - 32;
 
-      const per = this.sphereYPer;
-      const halfPer = per >>> 1;
-      const ym = ((d5 + this.sphereYOff) % per) - halfPer;
-      const ySq = ym * ym;
+      var per = this.sphereYPer;
+      var halfPer = per >>> 1;
+      var ym = ((d5 + this.sphereYOff) % per) - halfPer;
+      var ySq = ym * ym;
       if (ySq === 0) {
         if (d5 >= 0x428) {
           this.sphereYOff = 0;
@@ -5566,9 +5566,9 @@
           this.sphereYPer = 56;
         }
       }
-      let cyOffRaw = (ySq >> 2) - 32;
+      var cyOffRaw = (ySq >> 2) - 32;
       if (cyOffRaw === 0xA4) {
-        const sp = SPIN_TBL[this.sphereSpinIdx % SPIN_TBL.length];
+        var sp = SPIN_TBL[this.sphereSpinIdx % SPIN_TBL.length];
         this.sphereDu = sp[0];
         this.sphereDv = sp[1];
         this.sphereDroll = sp[2];
@@ -5577,17 +5577,17 @@
       if (cyOffRaw > 0x102) cyOffRaw = 0x102;
 
       // Exact `10d @ 0x009a..0x01d0` VBL IRQ updates
-      const rollVbl = this.sphereRoll & 0x7F;
+      var rollVbl = this.sphereRoll & 0x7F;
       this.sphereRoll = (this.sphereRoll + this.sphereDroll) | 0;
 
-      const uIdx = (this.sphereU & 0xFFE) >> 1;
-      const vIdx = (this.sphereV & 0xFFE) >> 1;
+      var uIdx = (this.sphereU & 0xFFE) >> 1;
+      var vIdx = (this.sphereV & 0xFFE) >> 1;
       this.sphereU = (this.sphereU + this.sphereDu) | 0;
       this.sphereV = (this.sphereV + this.sphereDv) | 0;
 
-      const sUVbl = sinQ8(uIdx);
-      const sVVbl = sinQ8(vIdx);
-      const efcVbl = 0x52AC + cyOffRaw * 176 + xRaw;
+      var sUVbl = sinQ8(uIdx);
+      var sVVbl = sinQ8(vIdx);
+      var efcVbl = 0x52AC + cyOffRaw * 176 + xRaw;
 
       // 2-VBL double-buffered sphere surface render (`10d @ 0x0044..0x0088`)
       if (d5 === 0) {
@@ -5598,62 +5598,62 @@
         this.pendRoll = rollVbl; this.pendSu = sUVbl; this.pendSv = sVVbl; this.pendEfc = efcVbl;
       }
 
-      const rollCur = this.dispRoll;
-      const sU = this.dispSu;
-      const sV = this.dispSv;
-      const efc = this.dispEfc;
+      var rollCur = this.dispRoll;
+      var sU = this.dispSu;
+      var sV = this.dispSv;
+      var efc = this.dispEfc;
 
-      const flip180 = (rollCur & 64) === 0;
-      const rot90 = (rollCur & 63) < 32;
-      const angIdx = (rollCur & 31) * 16;
-      const sinA = sinQ8(angIdx);
-      const cosA = cosQ8(angIdx);
+      var flip180 = (rollCur & 64) === 0;
+      var rot90 = (rollCur & 63) < 32;
+      var angIdx = (rollCur & 31) * 16;
+      var sinA = sinQ8(angIdx);
+      var cosA = cosQ8(angIdx);
 
-      const baseTex = rot90 ? 0 : 64 * 128;
-      const d2Off = rot90
+      var baseTex = rot90 ? 0 : 64 * 128;
+      var d2Off = rot90
         ? ((64 - sV) & 127) + (sU << 7)
         : ((64 + sU) & 127) + (sV << 7);
-      const texSrc = rot90 ? this.tex90 : this.tex11b;
+      var texSrc = rot90 ? this.tex90 : this.tex11b;
 
-      const cyOff = cyOffRaw - 1;
-      const sph11b = this.sph11b;
-      const sphU16 = this.sphU16;
-      const sphV16 = this.sphV16;
-      const envPairs = this.envPairs;
-      const envLen = envPairs.length;
+      var cyOff = cyOffRaw - 1;
+      var sph11b = this.sph11b;
+      var sphU16 = this.sphU16;
+      var sphV16 = this.sphV16;
+      var envPairs = this.envPairs;
+      var envLen = envPairs.length;
 
-      for (let sy = 0; sy < 208; sy++) {
-        const dyI = sy + cyOff;
+      for (var sy = 0; sy < 208; sy++) {
+        var dyI = sy + cyOff;
         if (dyI < 0 || dyI >= SRC_H) continue;
-        const dstBase = dyI * SRC_W;
-        const srow = sy * 256;
-        const topHalf = sy < 104;
-        const byTop = topHalf ? (sy >> 1) : (103 - (sy >> 1));
-        const uvRow = byTop * 104;
-        const useNeg = (!topHalf) !== flip180;
+        var dstBase = dyI * SRC_W;
+        var srow = sy * 256;
+        var topHalf = sy < 104;
+        var byTop = topHalf ? (sy >> 1) : (103 - (sy >> 1));
+        var uvRow = byTop * 104;
+        var useNeg = (!topHalf) !== flip180;
 
-        for (let sx = 0; sx < 208; sx++) {
-          const shade = sph11b[srow + sx] & 7;
+        for (var sx = 0; sx < 208; sx++) {
+          var shade = sph11b[srow + sx] & 7;
           if (shade === 0) continue;
-          const dxI = sx + cxOff;
+          var dxI = sx + cxOff;
           if (dxI < 0 || dxI >= SRC_W) continue;
 
-          const bxTop = topHalf ? (sx >> 1) : (103 - (sx >> 1));
-          const uvU = sphU16[uvRow + bxTop];
-          let tv = 0;
-          let eb = 0;
+          var bxTop = topHalf ? (sx >> 1) : (103 - (sx >> 1));
+          var uvU = sphU16[uvRow + bxTop];
+          var tv = 0;
+          var eb = 0;
           if (uvU !== -32768) {
-            const uvV = sphV16[uvRow + bxTop];
-            const uRot = (uvU * cosA - uvV * sinA) >> 16;
-            const vRot = (uvU * sinA + uvV * cosA) >> 16;
-            const uvLin = (vRot << 7) + uRot;
-            const tidxI = useNeg
+            var uvV = sphV16[uvRow + bxTop];
+            var uRot = (uvU * cosA - uvV * sinA) >> 16;
+            var vRot = (uvU * sinA + uvV * cosA) >> 16;
+            var uvLin = (vRot << 7) + uRot;
+            var tidxI = useNeg
               ? baseTex + d2Off - 129 - uvLin
               : baseTex + d2Off + uvLin;
             tv = texSrc[tidxI & 16383] & 15;
 
-            const eoff = (uvV >> 8) * 176 + (uvU >> 9);
-            const eidx = topHalf ? (efc + eoff) : (efc - 177 - eoff);
+            var eoff = (uvV >> 8) * 176 + (uvU >> 9);
+            var eidx = topHalf ? (efc + eoff) : (efc - 177 - eoff);
             if (eidx >= 0 && eidx < envLen) {
               eb = (envPairs[eidx] >>> (1 - (sx & 1))) & 1;
             }
@@ -5664,35 +5664,35 @@
     }
 
     render(outFb, width, height) {
-      const canvas = this.canvas;
+      var canvas = this.canvas;
       if (!this.isSpherePhase) {
         if (this.allScenesDone || this.sceneBlackVbls > 0) {
           outFb.fill(BLACK_ABGR, 0, width * height);
           return;
         }
         // Exact 10c_part Copper window: 192-row viewport with 32px pure black letterbox top & bottom
-        for (let dy = 0; dy < height; dy++) {
-          const sy = ((dy * SRC_H) / height) | 0;
-          const dstBase = dy * width;
+        for (var dy = 0; dy < height; dy++) {
+          var sy = ((dy * SRC_H) / height) | 0;
+          var dstBase = dy * width;
           if (sy < 32 || sy >= 224) {
             outFb.fill(BLACK_ABGR, dstBase, dstBase + width);
             continue;
           }
-          const srcBase = (sy - 32) * SRC_W;
-          for (let dx = 0; dx < width; dx++) {
-            const sx = ((dx * SRC_W) / width) | 0;
+          var srcBase = (sy - 32) * SRC_W;
+          for (var dx = 0; dx < width; dx++) {
+            var sx = ((dx * SRC_W) / width) | 0;
             outFb[dstBase + dx] = canvas[srcBase + sx];
           }
         }
         return;
       }
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const srcBase = sy * SRC_W;
-        const dstBase = dy * width;
-        for (let dx = 0; dx < width; dx++) {
-          const sx = ((dx * SRC_W) / width) | 0;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var srcBase = sy * SRC_W;
+        var dstBase = dy * width;
+        for (var dx = 0; dx < width; dx++) {
+          var sx = ((dx * SRC_W) / width) | 0;
           outFb[dstBase + dx] = canvas[srcBase + sx];
         }
       }
@@ -5754,66 +5754,66 @@
    *        (`~1761` VBLs), the effect cuts cleanly to black (`0x006c`).
    */
 
-  const GRID_W = 128;
-  const GRID_H = 86;
-  const PACK_MASK = 0x0F0F00F0 >>> 0;
-  const CENTER_MIRROR_MARKER = 0xFF;
+  var GRID_W = 128;
+  var GRID_H = 86;
+  var PACK_MASK = 0x0F0F00F0 >>> 0;
+  var CENTER_MIRROR_MARKER = 0xFF;
 
   /** Exact 10-entry low-discrepancy subdivision offset table (`13_part @ 0x0924`). */
-  const PHASE_SEQ = [5, 2, 7, 0, 4, 8, 3, 1, 6, 9];
+  var PHASE_SEQ = [5, 2, 7, 0, 4, 8, 3, 1, 6, 9];
 
   /** Exact initial 32-bit PRNG seeds (`13_part @ 0x0988..0x0993`). */
-  const SEED_A4 = 0x1029FEFF >>> 0;
-  const SEED_A5 = 0xE803FE23 >>> 0;
-  const SEED_A6 = 0x03021731 >>> 0;
+  var SEED_A4 = 0x1029FEFF >>> 0;
+  var SEED_A5 = 0xE803FE23 >>> 0;
+  var SEED_A6 = 0x03021731 >>> 0;
 
-  const BLACK_ABGR = 0xFF000000;
-  const SPR_COL1 = packAbgr(0xEE, 0xEE, 0xEE);
-  const SPR_COL2 = packAbgr(0x88, 0x88, 0x88);
+  var BLACK_ABGR = 0xFF000000;
+  var SPR_COL1 = packAbgr(0xEE, 0xEE, 0xEE);
+  var SPR_COL2 = packAbgr(0x88, 0x88, 0x88);
 
   /** Precomputed 4096-entry RGB12 (`0x0RGB`) -> little-endian Canvas2D ABGR32 LUT. */
-  const RGB12_TO_ABGR = new Uint32Array(4096);
-  for (let c12 = 0; c12 < 4096; c12++) {
-    const r4 = (c12 >>> 8) & 0xF;
-    const g4 = (c12 >>> 4) & 0xF;
-    const b4 = c12 & 0xF;
+  var RGB12_TO_ABGR = new Uint32Array(4096);
+  for (var c12 = 0; c12 < 4096; c12++) {
+    var r4 = (c12 >>> 8) & 0xF;
+    var g4 = (c12 >>> 4) & 0xF;
+    var b4 = c12 & 0xF;
     RGB12_TO_ABGR[c12] = packAbgr(r4 * 0x11, g4 * 0x11, b4 * 0x11);
   }
 
   function rgb24ToRgb12(rgb24) {
-    const r = (rgb24 >>> 20) & 0xF;
-    const g = (rgb24 >>> 12) & 0xF;
-    const b = (rgb24 >>> 4) & 0xF;
+    var r = (rgb24 >>> 20) & 0xF;
+    var g = (rgb24 >>> 12) & 0xF;
+    var b = (rgb24 >>> 4) & 0xF;
     return (r << 8) | (g << 4) | b;
   }
 
   /** Exact `13_part @ 0x01bc..0x020c` RGB12 ramp interpolation + `lsr.l #3, d5`. */
   function interpMask(c1, c2, t) {
-    const r1 = c1 & 0x0F00;
-    const r2 = c2 & 0x0F00;
-    const r = ((((r2 - r1) * t) >> 7) + r1) & 0x0F00;
+    var r1 = c1 & 0x0F00;
+    var r2 = c2 & 0x0F00;
+    var r = ((((r2 - r1) * t) >> 7) + r1) & 0x0F00;
 
-    const b1 = c1 & 0x000F;
-    const b2 = c2 & 0x000F;
-    const b = ((((b2 - b1) * t) >> 7) + b1) & 0x000F;
+    var b1 = c1 & 0x000F;
+    var b2 = c2 & 0x000F;
+    var b = ((((b2 - b1) * t) >> 7) + b1) & 0x000F;
 
-    const g1 = c1 & 0x00F0;
-    const g2 = c2 & 0x00F0;
-    const g = ((((g2 - g1) * t) >> 7) + g1) & 0x00F0;
+    var g1 = c1 & 0x00F0;
+    var g2 = c2 & 0x00F0;
+    var g = ((((g2 - g1) * t) >> 7) + g1) & 0x00F0;
 
-    const packedCol = (((r | b) << 16) | g) >>> 0;
+    var packedCol = (((r | b) << 16) | g) >>> 0;
     return (packedCol >>> 3) >>> 0;
   }
 
   /** Exact `13_part @ 0x00e0..0x0134` top-left `"PLASMA / ZOOM"` HIRES sprite X coordinate. */
   function spriteXPos(vbl) {
-    const absDt = Math.abs(vbl - 0x36B);
+    var absDt = Math.abs(vbl - 0x36B);
     if (absDt >= 0x307) return null; // hidden before VBL 101 and after VBL 1649
     if (absDt < 0x2A3) return 32; // resting at `d1 = $0240 -> (576 >> 1) - 256 = 32`
-    const u = absDt - 0x2A3;
-    const d1 = 0x240 - ((u * u) >> 3);
+    var u = absDt - 0x2A3;
+    var d1 = 0x240 - ((u * u) >> 3);
     if (d1 < 0) return null;
-    const hx = (d1 >> 1) - 256;
+    var hx = (d1 >> 1) - 256;
     if (hx <= -128) return null;
     return hx;
   }
@@ -5821,12 +5821,12 @@
   class Part12Plasma {
     /** @param {Record<string, Uint8Array>} assets */
     constructor(assets) {
-      const rampsRaw = assets['part12_ramps.bin'];
+      var rampsRaw = assets['part12_ramps.bin'];
       this.sprRaw = assets['part12_sprites.bin'];
 
       this.rampA = new Uint16Array(15);
       this.rampB = new Uint16Array(15);
-      for (let i = 0; i < 15; i++) {
+      for (var i = 0; i < 15; i++) {
         this.rampA[i] = rgb24ToRgb12(readU32LE(rampsRaw, (1 + i) * 4));
         this.rampB[i] = rgb24ToRgb12(readU32LE(rampsRaw, (17 + i) * 4));
       }
@@ -5845,17 +5845,17 @@
 
       // Pre-allocated triple buffers for zoom step
       this.vTriples = [];
-      for (let vi = 0; vi < 4; vi++) this.vTriples.push({ srcA: 0, dst: 0, srcB: 0 });
+      for (var vi = 0; vi < 4; vi++) this.vTriples.push({ srcA: 0, dst: 0, srcB: 0 });
       this.hTriples = [];
-      for (let hi = 0; hi < 6; hi++) this.hTriples.push({ left: 0, dst: 0, right: 0 });
+      for (var hi = 0; hi < 6; hi++) this.hTriples.push({ left: 0, dst: 0, right: 0 });
 
       this.reset();
     }
 
     reset() {
       this.colors.fill(0x0FFF);
-      for (let i = 0; i < 43; i++) this.botRows[i] = 43 + i;
-      for (let i = 0; i < 64; i++) this.colIds[i] = i;
+      for (var i = 0; i < 43; i++) this.botRows[i] = 43 + i;
+      for (var i = 0; i < 64; i++) this.colIds[i] = i;
       this.phaseH = 0;
       this.phaseV = 0;
       this.rampT = 0x20;
@@ -5871,39 +5871,39 @@
 
     /** Exact `13_part @ 0x059a..0x05cc` 3-register column midpoint-displacement blend. */
     blendColCell(c0, c1, mask) {
-      const p0 = (((c0 << 16) | c0) & PACK_MASK) >>> 0;
-      const p1 = (((c1 << 16) | c1) & PACK_MASK) >>> 0;
-      const s = (p0 + p1) >>> 0;
-      const d0 = ((s - (s >>> 3)) >>> 1) >>> 0;
+      var p0 = (((c0 << 16) | c0) & PACK_MASK) >>> 0;
+      var p1 = (((c1 << 16) | c1) & PACK_MASK) >>> 0;
+      var s = (p0 + p1) >>> 0;
+      var d0 = ((s - (s >>> 3)) >>> 1) >>> 0;
 
       this.rngA5 = (this.rngA5 + this.rngA4) >>> 0;
       this.rngA6 = (this.rngA6 + this.rngA5) >>> 0;
       this.rngA4 = (this.rngA4 + this.rngA6) >>> 0;
 
-      const outP = ((d0 + ((this.rngA4 & mask) >>> 0)) & PACK_MASK) >>> 0;
+      var outP = ((d0 + ((this.rngA4 & mask) >>> 0)) & PACK_MASK) >>> 0;
       return (((outP >>> 16) + (outP & 0xFFFF)) & 0x0FFF);
     }
 
     /** Exact `13_part @ 0x0654..0x0684` 2-register row midpoint-displacement blend (`a6` untouched!). */
     blendRowCell(c0, c1, mask) {
-      const p0 = (((c0 << 16) | c0) & PACK_MASK) >>> 0;
-      const p1 = (((c1 << 16) | c1) & PACK_MASK) >>> 0;
-      const s = (p0 + p1) >>> 0;
-      const d0 = ((s - (s >>> 3)) >>> 1) >>> 0;
+      var p0 = (((c0 << 16) | c0) & PACK_MASK) >>> 0;
+      var p1 = (((c1 << 16) | c1) & PACK_MASK) >>> 0;
+      var s = (p0 + p1) >>> 0;
+      var d0 = ((s - (s >>> 3)) >>> 1) >>> 0;
 
       this.rngA5 = (this.rngA5 + this.rngA4) >>> 0;
       this.rngA4 = (this.rngA4 + this.rngA5) >>> 0;
 
-      const outP = ((d0 + ((this.rngA4 & mask) >>> 0)) & PACK_MASK) >>> 0;
+      var outP = ((d0 + ((this.rngA4 & mask) >>> 0)) & PACK_MASK) >>> 0;
       return (((outP >>> 16) + (outP & 0xFFFF)) & 0x0FFF);
     }
 
     stepPlasmaGrid() {
       // 1. Interpolate dual RGB12 ramps (`0x017a..0x01ba`).
-      const d0 = this.rampT;
-      const maskA = interpMask(this.rampA[this.rampAi], this.rampA[Math.min(14, this.rampAi + 1)], d0);
+      var d0 = this.rampT;
+      var maskA = interpMask(this.rampA[this.rampAi], this.rampA[Math.min(14, this.rampAi + 1)], d0);
       if (d0 === 0x80 && this.rampAi < 14) this.rampAi++;
-      const maskB = interpMask(this.rampB[this.rampBi], this.rampB[Math.min(14, this.rampBi + 1)], d0);
+      var maskB = interpMask(this.rampB[this.rampBi], this.rampB[Math.min(14, this.rampBi + 1)], d0);
       if (d0 === 0x80) {
         this.rampT = 0;
         if (this.rampBi < 14) this.rampBi++;
@@ -5914,26 +5914,26 @@
       // 2. Pre-increment subdivision phase indices mod 10 (`0x020e..0x0232`).
       this.phaseH = (this.phaseH + 1) % 10;
       this.phaseV = (this.phaseV + 1) % 10;
-      const hFirst = PHASE_SEQ[this.phaseH];
-      const vFirst = PHASE_SEQ[this.phaseV];
+      var hFirst = PHASE_SEQ[this.phaseH];
+      var vFirst = PHASE_SEQ[this.phaseV];
 
       // 3. Exact vertical linked-list zoom (`0x02bc..0x0406`).
-      const vIns0 = vFirst === 0 ? 0 : vFirst;
-      const vIns1 = vFirst === 0 ? 9 : vFirst + 10;
-      const vIns2 = vFirst === 0 ? 19 : vFirst + 20;
-      const vIns3 = vFirst === 0 ? 29 : vFirst + 30;
-      const vIns = [vIns0, vIns1, vIns2, vIns3];
+      var vIns0 = vFirst === 0 ? 0 : vFirst;
+      var vIns1 = vFirst === 0 ? 9 : vFirst + 10;
+      var vIns2 = vFirst === 0 ? 19 : vFirst + 20;
+      var vIns3 = vFirst === 0 ? 29 : vFirst + 30;
+      var vIns = [vIns0, vIns1, vIns2, vIns3];
 
-      const botRows = this.botRows;
-      const newBot = this.newBot;
-      const vTriples = this.vTriples;
-      let inI = 0;
-      let recI = 0;
-      for (let pos = 0; pos < 43; pos++) {
+      var botRows = this.botRows;
+      var newBot = this.newBot;
+      var vTriples = this.vTriples;
+      var inI = 0;
+      var recI = 0;
+      for (var pos = 0; pos < 43; pos++) {
         if (recI < 4 && pos === vIns[recI]) {
-          const nr = botRows[39 + recI];
-          const nxt = botRows[inI];
-          const tr = vTriples[recI];
+          var nr = botRows[39 + recI];
+          var nxt = botRows[inI];
+          var tr = vTriples[recI];
           if (pos === 0) {
             tr.srcA = nxt;
             tr.dst = nr;
@@ -5952,16 +5952,16 @@
       botRows.set(newBot);
 
       // 4. Exact horizontal column zoom (`0x0408..0x04c4`).
-      const colIds = this.colIds;
-      const newCols = this.newCols;
-      const hTriples = this.hTriples;
+      var colIds = this.colIds;
+      var newCols = this.newCols;
+      var hTriples = this.hTriples;
       inI = 0;
       recI = 0;
-      for (let pos = 0; pos < 64; pos++) {
+      for (var pos = 0; pos < 64; pos++) {
         if (recI < 6 && pos === hFirst + recI * 10) {
-          const nc = colIds[58 + recI];
-          const nxt = colIds[inI];
-          const tr = hTriples[recI];
+          var nc = colIds[58 + recI];
+          var nxt = colIds[inI];
+          var tr = hTriples[recI];
           tr.left = pos === 0 ? CENTER_MIRROR_MARKER : newCols[pos - 1];
           tr.dst = nc;
           tr.right = nxt;
@@ -5974,44 +5974,44 @@
       colIds.set(newCols);
 
       // 5. Blend 6 × 2 = 12 newly recycled columns across all 86 physical rows (`0x0514..0x05e8`).
-      const colors = this.colors;
-      for (let ti = 0; ti < 6; ti++) {
-        const t = hTriples[ti];
-        const rc = t.right;
-        const nc = t.dst;
-        const rA = t.left === CENTER_MIRROR_MARKER ? 63 - rc : 64 + t.left;
-        const rD = 64 + nc;
-        const rB = 64 + rc;
+      var colors = this.colors;
+      for (var ti = 0; ti < 6; ti++) {
+        var t = hTriples[ti];
+        var rc = t.right;
+        var nc = t.dst;
+        var rA = t.left === CENTER_MIRROR_MARKER ? 63 - rc : 64 + t.left;
+        var rD = 64 + nc;
+        var rB = 64 + rc;
 
-        const lA = t.left === CENTER_MIRROR_MARKER ? 64 + rc : 63 - t.left;
-        const lD = 63 - nc;
-        const lB = 63 - rc;
+        var lA = t.left === CENTER_MIRROR_MARKER ? 64 + rc : 63 - t.left;
+        var lD = 63 - nc;
+        var lB = 63 - rc;
 
-        for (let r = 0; r < GRID_H; r++) {
-          const rowOff = r * GRID_W;
+        for (var r = 0; r < GRID_H; r++) {
+          var rowOff = r * GRID_W;
           colors[rowOff + rD] = this.blendColCell(colors[rowOff + rA], colors[rowOff + rB], maskA);
         }
-        for (let r = 0; r < GRID_H; r++) {
-          const rowOff = r * GRID_W;
+        for (var r = 0; r < GRID_H; r++) {
+          var rowOff = r * GRID_W;
           colors[rowOff + lD] = this.blendColCell(colors[rowOff + lA], colors[rowOff + lB], maskA);
         }
       }
 
       // 6. Blend 4 × 2 = 8 newly recycled rows across all 128 Copper color words (`0x05ea..0x06a8`).
-      for (let ti = 0; ti < 4; ti++) {
-        const t = vTriples[ti];
+      for (var ti = 0; ti < 4; ti++) {
+        var t = vTriples[ti];
         // First: bottom half `(srcA, dst, srcB)`
-        let saOff = t.srcA * GRID_W;
-        let sdOff = t.dst * GRID_W;
-        let sbOff = t.srcB * GRID_W;
-        for (let c = 0; c < GRID_W; c++) {
+        var saOff = t.srcA * GRID_W;
+        var sdOff = t.dst * GRID_W;
+        var sbOff = t.srcB * GRID_W;
+        for (var c = 0; c < GRID_W; c++) {
           colors[sdOff + c] = this.blendRowCell(colors[saOff + c], colors[sbOff + c], maskB);
         }
         // Second: top half `(85 - srcA, 85 - dst, 85 - srcB)`
         saOff = (85 - t.srcA) * GRID_W;
         sdOff = (85 - t.dst) * GRID_W;
         sbOff = (85 - t.srcB) * GRID_W;
-        for (let c = 0; c < GRID_W; c++) {
+        for (var c = 0; c < GRID_W; c++) {
           colors[sdOff + c] = this.blendRowCell(colors[saOff + c], colors[sbOff + c], maskB);
         }
       }
@@ -6035,66 +6035,66 @@
         return;
       }
 
-      const xSlot = this.xSlot;
-      const colIds = this.colIds;
-      let px = 0;
-      for (let k = 0; k < 64; k++) {
-        const w = (k & 1) === 0 ? 2 : 3;
-        const cid = colIds[k];
-        for (let j = 0; j < w; j++) {
+      var xSlot = this.xSlot;
+      var colIds = this.colIds;
+      var px = 0;
+      for (var k = 0; k < 64; k++) {
+        var w = (k & 1) === 0 ? 2 : 3;
+        var cid = colIds[k];
+        for (var j = 0; j < w; j++) {
           xSlot[160 + px] = 64 + cid;
           xSlot[159 - px] = 63 - cid;
           px++;
         }
       }
 
-      const rowOrder = this.rowOrder;
-      const botRows = this.botRows;
-      for (let i = 0; i < 43; i++) {
+      var rowOrder = this.rowOrder;
+      var botRows = this.botRows;
+      for (var i = 0; i < 43; i++) {
         rowOrder[i] = 85 - botRows[42 - i];
         rowOrder[43 + i] = botRows[i];
       }
 
-      const sprXOpt = spriteXPos(this.vbl);
-      const hasSpr = sprXOpt !== null;
-      const sprX = hasSpr ? sprXOpt : 0;
-      const sprRaw = this.sprRaw;
-      const colors = this.colors;
-      const rowAbgr = this.rowAbgr;
-      let cachedPhysRow = GRID_H;
+      var sprXOpt = spriteXPos(this.vbl);
+      var hasSpr = sprXOpt !== null;
+      var sprX = hasSpr ? sprXOpt : 0;
+      var sprRaw = this.sprRaw;
+      var colors = this.colors;
+      var rowAbgr = this.rowAbgr;
+      var cachedPhysRow = GRID_H;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * 256) / height) | 0;
-        const physRow = rowOrder[Math.min(GRID_H - 1, ((sy + 1) / 3) | 0)];
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * 256) / height) | 0;
+        var physRow = rowOrder[Math.min(GRID_H - 1, ((sy + 1) / 3) | 0)];
         if (physRow !== cachedPhysRow) {
           cachedPhysRow = physRow;
-          const cOff = physRow * GRID_W;
-          for (let sx = 0; sx < 320; sx++) {
+          var cOff = physRow * GRID_W;
+          for (var sx = 0; sx < 320; sx++) {
             rowAbgr[sx] = RGB12_TO_ABGR[colors[cOff + xSlot[sx]]];
           }
         }
 
-        const inSprY = hasSpr && sy >= 14 && sy < 46;
-        const dstBase = dy * width;
+        var inSprY = hasSpr && sy >= 14 && sy < 46;
+        var dstBase = dy * width;
 
         if (!inSprY) {
-          for (let dx = 0; dx < width; dx++) {
-            const sx = ((dx * 320) / width) | 0;
+          for (var dx = 0; dx < width; dx++) {
+            var sx = ((dx * 320) / width) | 0;
             outFb[dstBase + dx] = rowAbgr[sx];
           }
         } else {
-          const sprRowOff = (sy - 14) * 128;
-          for (let dx = 0; dx < width; dx++) {
-            const hx = ((dx * 640) / width) | 0;
-            const lx = hx - sprX;
+          var sprRowOff = (sy - 14) * 128;
+          for (var dx = 0; dx < width; dx++) {
+            var hx = ((dx * 640) / width) | 0;
+            var lx = hx - sprX;
             if (lx >= 0 && lx < 128) {
-              const sv = sprRaw[sprRowOff + lx];
+              var sv = sprRaw[sprRowOff + lx];
               if (sv !== 0) {
                 outFb[dstBase + dx] = sv === 1 ? SPR_COL1 : (sv === 2 ? SPR_COL2 : BLACK_ABGR);
                 continue;
               }
             }
-            const sx = ((dx * 320) / width) | 0;
+            var sx = ((dx * 320) / width) | 0;
             outFb[dstBase + dx] = rowAbgr[sx];
           }
         }
@@ -6154,14 +6154,14 @@
    * lead-in matching stock 14 MHz A1200 timing past `$24:00`!
    */
 
-  const FRAME_W = 352;
-  const FRAME_H = 96;
-  const NUM_FRAMES = 16;
-  const MAX_GLYPHS = 30;
-  const MAX_CONTOURS = 4;
-  const MAX_PTS = 24;
-  const MAX_SLOTS = 16;
-  const BLACK_ABGR = 0xFF000000;
+  var FRAME_W = 352;
+  var FRAME_H = 96;
+  var NUM_FRAMES = 16;
+  var MAX_GLYPHS = 30;
+  var MAX_CONTOURS = 4;
+  var MAX_PTS = 24;
+  var MAX_SLOTS = 16;
+  var BLACK_ABGR = 0xFF000000;
 
   function sByte(byteOff) {
     return sinQ8((byteOff & 0x0FFF) >> 1);
@@ -6181,9 +6181,9 @@
   }
 
   function cloneContours(srcContours, numContours) {
-    const out = new Array(numContours);
-    for (let i = 0; i < numContours; i++) {
-      const c = srcContours[i];
+    var out = new Array(numContours);
+    for (var i = 0; i < numContours; i++) {
+      var c = srcContours[i];
       out[i] = {
         z: new Int32Array(c.z),
         x: new Int32Array(c.x),
@@ -6201,38 +6201,38 @@
       this.framesRaw = assets['part13_frames.bin'];
       this.scrolltext = assets['part13_scrolltext.bin'];
 
-      const vfontRaw = assets['part13_vfont.bin'];
-      const widthsRaw = assets['part13_widths.bin'];
+      var vfontRaw = assets['part13_vfont.bin'];
+      var widthsRaw = assets['part13_widths.bin'];
 
       // Verbatim 68020 3×3 Q8 rotation matrix (`14_part @ 0x053a..0x0648`)
-      let d0 = 0x0D30;
-      let d1 = 0x0000;
-      let d2 = 0x0F40;
-      const d7 = 0x0FFF;
+      var d0 = 0x0D30;
+      var d1 = 0x0000;
+      var d2 = 0x0F40;
+      var d7 = 0x0FFF;
 
-      let d3 = (d0 - d1) & d7;
-      let d4 = (d0 + d2) & d7;
-      let d5 = (d0 - d2) & d7;
-      const a4 = d4;
-      const a5 = d5;
-      const d6 = (d3 - d2) & d7;
+      var d3 = (d0 - d1) & d7;
+      var d4 = (d0 + d2) & d7;
+      var d5 = (d0 - d2) & d7;
+      var a4 = d4;
+      var a5 = d5;
+      var d6 = (d3 - d2) & d7;
       d3 = (d3 + d2) & d7;
       d4 = (d4 + d1) & d7;
       d5 = (d5 + d1) & d7;
       d0 = (d0 + d1) & d7;
-      const a6 = d1;
+      var a6 = d1;
       d1 = (d1 - d2) & d7;
       d2 = (d2 + a6) & d7;
 
-      const m0 = (cByte(d2) + cByte(d1)) >> 1; // 245
-      const m1 = (sByte(d1) - sByte(d2)) >> 1; // 74
-      const m3 = (((cByte(d4) + cByte(d5) - cByte(d3) - cByte(d6)) >> 1) + sByte(a4) - sByte(a5)) >> 1; // -34
-      const m4 = (((sByte(d5) + sByte(d3) - sByte(d4) - sByte(d6)) >> 1) + cByte(a4) + cByte(a5)) >> 1; // 110
-      const m6 = (((sByte(d4) + sByte(d5) - sByte(d3) - sByte(d6)) >> 1) + cByte(a5) - cByte(a4)) >> 1; // 66
-      const m7 = (((cByte(d4) - cByte(d5) - cByte(d3) + cByte(d6)) >> 1) + sByte(a4) + sByte(a5)) >> 1; // -219
+      var m0 = (cByte(d2) + cByte(d1)) >> 1; // 245
+      var m1 = (sByte(d1) - sByte(d2)) >> 1; // 74
+      var m3 = (((cByte(d4) + cByte(d5) - cByte(d3) - cByte(d6)) >> 1) + sByte(a4) - sByte(a5)) >> 1; // -34
+      var m4 = (((sByte(d5) + sByte(d3) - sByte(d4) - sByte(d6)) >> 1) + cByte(a4) + cByte(a5)) >> 1; // 110
+      var m6 = (((sByte(d4) + sByte(d5) - sByte(d3) - sByte(d6)) >> 1) + cByte(a5) - cByte(a4)) >> 1; // 66
+      var m7 = (((cByte(d4) - cByte(d5) - cByte(d3) + cByte(d6)) >> 1) + sByte(a4) + sByte(a5)) >> 1; // -219
 
       this.glyphs = new Array(MAX_GLYPHS);
-      for (let g = 0; g < MAX_GLYPHS; g++) {
+      for (var g = 0; g < MAX_GLYPHS; g++) {
         this.glyphs[g] = {
           contours: [],
           numContours: 0,
@@ -6245,29 +6245,29 @@
       this.velY = 0;
 
       // Verbatim `0x0656..0x06ac` parser & 3D pre-transformer
-      const totalWords = vfontRaw.byteLength >>> 1;
-      let wi = 0;
-      let entryIdx = 0;
+      var totalWords = vfontRaw.byteLength >>> 1;
+      var wi = 0;
+      var entryIdx = 0;
       if (wi < totalWords) {
-        let xRaw = readI16LE(vfontRaw, wi * 2);
+        var xRaw = readI16LE(vfontRaw, wi * 2);
         wi++;
         while (true) {
-          const contoursTmp = [];
-          let nc = 0;
+          var contoursTmp = [];
+          var nc = 0;
           while (true) {
-            const cz = [];
-            const cx = [];
-            const cy = [];
+            var cz = [];
+            var cx = [];
+            var cy = [];
             while (true) {
               if (wi >= totalWords) break;
-              const yRaw = readI16LE(vfontRaw, wi * 2);
+              var yRaw = readI16LE(vfontRaw, wi * 2);
               wi++;
 
-              const pxW = xRaw + 160;
-              const pyW = yRaw - 46;
-              const pz = m6 * pxW + m7 * pyW;
-              const px = m0 * pxW + m1 * pyW;
-              const py = m3 * pxW + m4 * pyW;
+              var pxW = xRaw + 160;
+              var pyW = yRaw - 46;
+              var pz = m6 * pxW + m7 * pyW;
+              var px = m0 * pxW + m1 * pyW;
+              var py = m3 * pxW + m4 * pyW;
 
               if (cz.length < MAX_PTS) {
                 cz.push(pz);
@@ -6329,7 +6329,7 @@
       // Exact triple-buffered mask ring (`$fd0 -> $fd8 -> $fd4`) +2 frame phase
       this.frameIdx = 2;
       this.slots = [];
-      for (let si = 0; si < MAX_SLOTS; si++) {
+      for (var si = 0; si < MAX_SLOTS; si++) {
         this.slots.push({ contours: [], numContours: 0, timer: 0 });
       }
       this.head = 0;
@@ -6344,10 +6344,10 @@
 
     drawFilledPoly(ptsX, ptsY, n) {
       if (n < 3) return;
-      let minY = FRAME_H;
-      let maxY = -1;
-      for (let i = 0; i < n; i++) {
-        const py = ptsY[i];
+      var minY = FRAME_H;
+      var maxY = -1;
+      for (var i = 0; i < n; i++) {
+        var py = ptsY[i];
         if (py < minY) minY = py;
         if (py > maxY) maxY = py;
       }
@@ -6355,15 +6355,15 @@
       maxY = Math.min(FRAME_H - 1, maxY);
       if (minY > maxY) return;
 
-      const nodes = this.nodesScratch;
-      const mask = this.mask;
+      var nodes = this.nodesScratch;
+      var mask = this.mask;
 
-      for (let y = minY; y <= maxY; y++) {
-        let nc = 0;
-        let j = n - 1;
-        for (let i = 0; i < n; i++) {
-          const yi = ptsY[i];
-          const yj = ptsY[j];
+      for (var y = minY; y <= maxY; y++) {
+        var nc = 0;
+        var j = n - 1;
+        for (var i = 0; i < n; i++) {
+          var yi = ptsY[i];
+          var yj = ptsY[j];
           if ((yi < y && yj >= y) || (yj < y && yi >= y)) {
             if (nc < MAX_PTS) {
               nodes[nc++] = ptsX[i] + divTrunc((y - yi) * (ptsX[j] - ptsX[i]), yj - yi);
@@ -6371,20 +6371,20 @@
           }
           j = i;
         }
-        for (let a = 1; a < nc; a++) {
-          const key = nodes[a];
-          let b = a;
+        for (var a = 1; a < nc; a++) {
+          var key = nodes[a];
+          var b = a;
           while (b > 0 && nodes[b - 1] > key) {
             nodes[b] = nodes[b - 1];
             b--;
           }
           nodes[b] = key;
         }
-        const rowBase = y * FRAME_W;
-        for (let k = 0; k + 1 < nc; k += 2) {
-          const x0 = Math.max(0, nodes[k]);
-          const x1 = Math.min(FRAME_W - 1, nodes[k + 1]);
-          for (let x = x0; x <= x1; x++) {
+        var rowBase = y * FRAME_W;
+        for (var k = 0; k + 1 < nc; k += 2) {
+          var x0 = Math.max(0, nodes[k]);
+          var x1 = Math.min(FRAME_W - 1, nodes[k + 1]);
+          for (var x = x0; x <= x1; x++) {
             mask[rowBase + x] ^= 1;
           }
         }
@@ -6400,12 +6400,12 @@
       this.frameIdx = (this.frameIdx + 1) & (NUM_FRAMES - 1);
 
       // 2. Step all active 3D characters & spawn/retire
-      let slotIdx = this.head;
+      var slotIdx = this.head;
       while (slotIdx !== this.tail) {
-        const slot = this.slots[slotIdx];
-        for (let ci = 0; ci < slot.numContours; ci++) {
-          const c = slot.contours[ci];
-          for (let pi = 0; pi < c.count; pi++) {
+        var slot = this.slots[slotIdx];
+        for (var ci = 0; ci < slot.numContours; ci++) {
+          var c = slot.contours[ci];
+          for (var pi = 0; pi < c.count; pi++) {
             c.z[pi] += this.velZ;
             c.x[pi] += this.velX;
             c.y[pi] += this.velY;
@@ -6414,12 +6414,12 @@
 
         slot.timer--;
         if (slot.timer === 0) {
-          const nextSlot = this.tail;
+          var nextSlot = this.tail;
           if (this.textPos < this.scrolltext.length) {
-            const ch = this.scrolltext[this.textPos++];
-            const gi = charToGlyph(ch);
+            var ch = this.scrolltext[this.textPos++];
+            var gi = charToGlyph(ch);
             if (gi >= 0) {
-              const g = this.glyphs[gi];
+              var g = this.glyphs[gi];
               this.slots[nextSlot] = {
                 contours: cloneContours(g.contours, g.numContours),
                 numContours: g.numContours,
@@ -6445,17 +6445,17 @@
 
       // 3. Project & XOR-fill all active 3D contours onto 352×96 bitplane 5
       this.mask.fill(0);
-      const sx = this.sxScratch;
-      const sy = this.syScratch;
+      var sx = this.sxScratch;
+      var sy = this.syScratch;
       slotIdx = this.head;
       while (slotIdx !== this.tail) {
-        const slot = this.slots[slotIdx];
-        for (let ci = 0; ci < slot.numContours; ci++) {
-          const c = slot.contours[ci];
+        var slot = this.slots[slotIdx];
+        for (var ci = 0; ci < slot.numContours; ci++) {
+          var c = slot.contours[ci];
           if (c.count < 3) continue;
-          let ok = true;
-          for (let pi = 0; pi < c.count; pi++) {
-            const denom = (c.z[pi] >> 8) + 128;
+          var ok = true;
+          for (var pi = 0; pi < c.count; pi++) {
+            var denom = (c.z[pi] >> 8) + 128;
             if (denom <= 1) {
               ok = false;
               break;
@@ -6471,20 +6471,20 @@
       }
 
       // 4. Exact Amiga Blitter minterm `$B8` vertical extrusion
-      const fbase = this.frameIdx * FRAME_H * 176;
-      const framesRaw = this.framesRaw;
-      const mask = this.mask;
-      const fb96 = this.fb96;
-      const colVal = this.colVal;
+      var fbase = this.frameIdx * FRAME_H * 176;
+      var framesRaw = this.framesRaw;
+      var mask = this.mask;
+      var fb96 = this.fb96;
+      var colVal = this.colVal;
       colVal.fill(0);
 
-      for (let y = 0; y < FRAME_H; y++) {
-        const mrow = y * FRAME_W;
-        const trow = fbase + y * 176;
-        for (let x = 0; x < FRAME_W; x++) {
+      for (var y = 0; y < FRAME_H; y++) {
+        var mrow = y * FRAME_W;
+        var trow = fbase + y * 176;
+        for (var x = 0; x < FRAME_W; x++) {
           if (mask[mrow + x] !== 0) {
-            const packedB = framesRaw[trow + (x >>> 1)];
-            const texV = (x & 1) === 0 ? (packedB >>> 4) : (packedB & 0x0F);
+            var packedB = framesRaw[trow + (x >>> 1)];
+            var texV = (x & 1) === 0 ? (packedB >>> 4) : (packedB & 0x0F);
             colVal[x] = texV;
             fb96[mrow + x] = 16 | texV; // Bitplane 5 = 1: lit top face
           } else {
@@ -6495,13 +6495,13 @@
     }
 
     render(outFb, width, height) {
-      const pal = this.pal;
-      const fb96 = this.fb96;
-      const lastRow = (FRAME_H - 1) * FRAME_W;
+      var pal = this.pal;
+      var fb96 = this.fb96;
+      var lastRow = (FRAME_H - 1) * FRAME_W;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * 256) / height) | 0;
-        const dstBase = dy * width;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * 256) / height) | 0;
+        var dstBase = dy * width;
 
         if (sy < 96) {
           outFb.fill(BLACK_ABGR, dstBase, dstBase + width);
@@ -6509,15 +6509,15 @@
         }
 
         if (sy < 192) {
-          const rowOff = (sy - 96) * FRAME_W;
-          for (let dx = 0; dx < width; dx++) {
-            const fx = 16 + (((dx * 320) / width) | 0);
+          var rowOff = (sy - 96) * FRAME_W;
+          for (var dx = 0; dx < width; dx++) {
+            var fx = 16 + (((dx * 320) / width) | 0);
             outFb[dstBase + dx] = pal[fb96[rowOff + fx]];
           }
         } else {
           // Copper wait `$eb`: `BPLxMOD = -56` repeats row 95 in 4-bitplane wall palette
-          for (let dx = 0; dx < width; dx++) {
-            const fx = 16 + (((dx * 320) / width) | 0);
+          for (var dx = 0; dx < width; dx++) {
+            var fx = 16 + (((dx * 320) / width) | 0);
             outFb[dstBase + dx] = pal[fb96[lastRow + fx] & 0x0F];
           }
         }
@@ -6579,20 +6579,20 @@
    *      the entire palette cools from `#FFFFFF` white over `FADE_STEPS` (`0..10`).
    */
 
-  const SRC_W = 320;
-  const HIRES_W = 640;
-  const SRC_H = 256;
-  const BLACK_ABGR = 0xFF000000;
-  const ALPHA = 'abcdefghijklmnopqrstuvwxyz.7';
+  var SRC_W = 320;
+  var HIRES_W = 640;
+  var SRC_H = 256;
+  var BLACK_ABGR = 0xFF000000;
+  var ALPHA = 'abcdefghijklmnopqrstuvwxyz.7';
 
   /** Exact edge selection table from `15_part @ 0x02b0..0x02df`. */
-  const EDGE_TABLE = [
+  var EDGE_TABLE = [
     0, 0, 0, 0, 1, 1, 1, 1, 3, 3, 3, 3,
     4, 4, 4, 4, 5, 5, 5, 5, 7, 7, 7, 7,
   ];
 
   /** Exact 64-entry beam half-width `[lo, hi]` table from `15_part @ 0x02e0..0x03df`. */
-  const WIDTH_TABLE = [
+  var WIDTH_TABLE = [
     [0, 0],     [-2, 2],    [-4, 4],    [-6, 6],
     [-8, 8],    [-10, 10],  [-12, 12],  [-14, 14],
     [-15, 15],  [-16, 16],  [-16, 17],  [-17, 18],
@@ -6612,10 +6612,10 @@
   ];
 
   /** Exact fade-from-white ramp (`15_part @ 0x00ae..0x00c6`). */
-  const FADE_STEPS = [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  var FADE_STEPS = [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
   /** Exact 9 beveled 3D Andromeda triangle faces (`15_part @ 0x4508..0x45c4`). */
-  const FLY_FACES = [
+  var FLY_FACES = [
     { verts: [0, 1, 8, 9], col: 1, shadeDiv: 480, colSlot: 1 },
     { verts: [9, 8, 4, 5], col: 2, shadeDiv: 480, colSlot: 2 },
     { verts: [4, 8, 10, 3], col: 3, shadeDiv: 480, colSlot: 3 },
@@ -6637,21 +6637,21 @@
 
   /** Exact 68020 4-word carry PRNG (`15_part @ 0x06ba..0x06dc`). */
   function nextRand16(state) {
-    let d0 = state[0];
-    let d1 = state[1];
-    let d2 = state[2];
-    let d3 = state[3];
+    var d0 = state[0];
+    var d1 = state[1];
+    var d2 = state[2];
+    var d3 = state[3];
 
     d1 += d0;
-    const c1 = d1 >>> 16;
+    var c1 = d1 >>> 16;
     d1 &= 0xFFFF;
 
     d2 += d1 + c1;
-    const c2 = d2 >>> 16;
+    var c2 = d2 >>> 16;
     d2 &= 0xFFFF;
 
     d3 += d2 + c2;
-    const c3 = d3 >>> 16;
+    var c3 = d3 >>> 16;
     d3 &= 0xFFFF;
 
     d0 += d3 + c3;
@@ -6666,10 +6666,10 @@
 
   function fillPolyXor(dst, ptsX, ptsY, n, maskBit) {
     if (n < 3) return;
-    let minY = SRC_H;
-    let maxY = -1;
-    for (let i = 0; i < n; i++) {
-      const py = ptsY[i];
+    var minY = SRC_H;
+    var maxY = -1;
+    for (var i = 0; i < n; i++) {
+      var py = ptsY[i];
       if (py < minY) minY = py;
       if (py > maxY) maxY = py;
     }
@@ -6677,13 +6677,13 @@
     maxY = Math.min(SRC_H - 1, maxY);
     if (minY > maxY) return;
 
-    const nodes = new Int32Array(16);
-    for (let y = minY; y <= maxY; y++) {
-      let nc = 0;
-      let j = n - 1;
-      for (let i = 0; i < n; i++) {
-        const yi = ptsY[i];
-        const yj = ptsY[j];
+    var nodes = new Int32Array(16);
+    for (var y = minY; y <= maxY; y++) {
+      var nc = 0;
+      var j = n - 1;
+      for (var i = 0; i < n; i++) {
+        var yi = ptsY[i];
+        var yj = ptsY[j];
         if ((yi < y && yj >= y) || (yj < y && yi >= y)) {
           if (nc < 16) {
             nodes[nc++] = ptsX[i] + divTrunc((y - yi) * (ptsX[j] - ptsX[i]), yj - yi);
@@ -6691,20 +6691,20 @@
         }
         j = i;
       }
-      for (let a = 1; a < nc; a++) {
-        const key = nodes[a];
-        let b = a;
+      for (var a = 1; a < nc; a++) {
+        var key = nodes[a];
+        var b = a;
         while (b > 0 && nodes[b - 1] > key) {
           nodes[b] = nodes[b - 1];
           b--;
         }
         nodes[b] = key;
       }
-      const rowBase = y * SRC_W;
-      for (let k = 0; k + 1 < nc; k += 2) {
-        const x0 = Math.max(0, nodes[k]);
-        const x1 = Math.min(SRC_W - 1, nodes[k + 1]);
-        for (let x = x0; x <= x1; x++) {
+      var rowBase = y * SRC_W;
+      for (var k = 0; k + 1 < nc; k += 2) {
+        var x0 = Math.max(0, nodes[k]);
+        var x1 = Math.min(SRC_W - 1, nodes[k + 1]);
+        for (var x = x0; x <= x1; x++) {
           dst[rowBase + x] ^= maskBit;
         }
       }
@@ -6713,10 +6713,10 @@
 
   function fillPolyColor(dst, ptsX, ptsY, n, color) {
     if (n < 3) return;
-    let minY = SRC_H;
-    let maxY = -1;
-    for (let i = 0; i < n; i++) {
-      const py = ptsY[i];
+    var minY = SRC_H;
+    var maxY = -1;
+    for (var i = 0; i < n; i++) {
+      var py = ptsY[i];
       if (py < minY) minY = py;
       if (py > maxY) maxY = py;
     }
@@ -6724,13 +6724,13 @@
     maxY = Math.min(SRC_H - 1, maxY);
     if (minY > maxY) return;
 
-    const nodes = new Int32Array(16);
-    for (let y = minY; y <= maxY; y++) {
-      let nc = 0;
-      let j = n - 1;
-      for (let i = 0; i < n; i++) {
-        const yi = ptsY[i];
-        const yj = ptsY[j];
+    var nodes = new Int32Array(16);
+    for (var y = minY; y <= maxY; y++) {
+      var nc = 0;
+      var j = n - 1;
+      for (var i = 0; i < n; i++) {
+        var yi = ptsY[i];
+        var yj = ptsY[j];
         if ((yi < y && yj >= y) || (yj < y && yi >= y)) {
           if (nc < 16) {
             nodes[nc++] = ptsX[i] + divTrunc((y - yi) * (ptsX[j] - ptsX[i]), yj - yi);
@@ -6738,19 +6738,19 @@
         }
         j = i;
       }
-      for (let a = 1; a < nc; a++) {
-        const key = nodes[a];
-        let b = a;
+      for (var a = 1; a < nc; a++) {
+        var key = nodes[a];
+        var b = a;
         while (b > 0 && nodes[b - 1] > key) {
           nodes[b] = nodes[b - 1];
           b--;
         }
         nodes[b] = key;
       }
-      const rowBase = y * SRC_W;
-      for (let k = 0; k + 1 < nc; k += 2) {
-        const x0 = Math.max(0, nodes[k]);
-        const x1 = Math.min(SRC_W - 1, nodes[k + 1]);
+      var rowBase = y * SRC_W;
+      for (var k = 0; k + 1 < nc; k += 2) {
+        var x0 = Math.max(0, nodes[k]);
+        var x1 = Math.min(SRC_W - 1, nodes[k + 1]);
         if (x0 <= x1) {
           dst.fill(color, rowBase + x0, rowBase + x1 + 1);
         }
@@ -6760,9 +6760,9 @@
 
   function fadeFromWhiteAbgr(target, step) {
     if (step >= 10) return target;
-    const r = divTrunc((abgrR(target) - 255) * step, 10) + 255;
-    const g = divTrunc((abgrG(target) - 255) * step, 10) + 255;
-    const b = divTrunc((abgrB(target) - 255) * step, 10) + 255;
+    var r = divTrunc((abgrR(target) - 255) * step, 10) + 255;
+    var g = divTrunc((abgrG(target) - 255) * step, 10) + 255;
+    var b = divTrunc((abgrB(target) - 255) * step, 10) + 255;
     return packAbgr(r, g, b);
   }
 
@@ -6770,18 +6770,18 @@
     /** @param {Record<string, Uint8Array>} assets */
     constructor(assets) {
       this.fontRaw = assets['part14_font.bin'];
-      const widthsRaw = assets['part14_widths.bin'];
-      const palRaw = assets['part14_palette.bin'];
-      const triRaw = assets['part14_triangle.bin'];
-      const flyRampRaw = assets['part14_fly_ramp.bin'];
-      const flyVertsRaw = assets['part14_fly_verts.bin'];
+      var widthsRaw = assets['part14_widths.bin'];
+      var palRaw = assets['part14_palette.bin'];
+      var triRaw = assets['part14_triangle.bin'];
+      var flyRampRaw = assets['part14_fly_ramp.bin'];
+      var flyVertsRaw = assets['part14_fly_verts.bin'];
 
       this.beamPal = readAbgrPalette(palRaw, 32, 0);
       this.textPal = readAbgrPalette(palRaw, 4, 32 * 4);
       this.flyRamp = readAbgrPalette(flyRampRaw, 75, 0);
 
       this.flyVerts = new Array(12);
-      for (let i = 0; i < 12; i++) {
+      for (var i = 0; i < 12; i++) {
         this.flyVerts[i] = [
           readI16LE(flyVertsRaw, i * 6),
           readI16LE(flyVertsRaw, i * 6 + 2),
@@ -6790,13 +6790,13 @@
       }
 
       this.widths = new Uint16Array(28);
-      for (let i = 0; i < 28; i++) {
+      for (var i = 0; i < 28; i++) {
         this.widths[i] = readU16LE(widthsRaw, i * 2);
       }
 
       this.triX = new Int32Array(9);
       this.triY = new Int32Array(9);
-      for (let i = 0; i < 8; i++) {
+      for (var i = 0; i < 8; i++) {
         this.triX[i] = readI16LE(triRaw, i * 4);
         this.triY[i] = readI16LE(triRaw, i * 4 + 2);
       }
@@ -6805,33 +6805,33 @@
 
       // 1. Precompute exact 8 radial starburst frames (`15_part @ 0x4136..0x4152`)
       this.starburst = [];
-      for (let sbi = 0; sbi < 8; sbi++) this.starburst.push(new Uint8Array(SRC_W * SRC_H));
-      const initPrng = new Uint16Array([0xFDF6, 0xFEFF, 0xE803, 0xFE23]);
-      const px4 = new Int32Array(4);
-      const py4 = new Int32Array(4);
+      for (var sbi = 0; sbi < 8; sbi++) this.starburst.push(new Uint8Array(SRC_W * SRC_H));
+      var initPrng = new Uint16Array([0xFDF6, 0xFEFF, 0xE803, 0xFE23]);
+      var px4 = new Int32Array(4);
+      var py4 = new Int32Array(4);
 
-      for (let fr = 0; fr < 8; fr++) {
-        const dst = this.starburst[fr];
-        for (let w = 0; w < 240; w++) {
-          const ang0Byte = nextRand16(initPrng) & 0x0FFE;
-          const ang0Idx = ang0Byte >> 1;
-          const r0 = nextRand16(initPrng) % 200;
-          const s0 = sinQ8(ang0Idx);
-          const c0 = cosQ8(ang0Idx);
+      for (var fr = 0; fr < 8; fr++) {
+        var dst = this.starburst[fr];
+        for (var w = 0; w < 240; w++) {
+          var ang0Byte = nextRand16(initPrng) & 0x0FFE;
+          var ang0Idx = ang0Byte >> 1;
+          var r0 = nextRand16(initPrng) % 200;
+          var s0 = sinQ8(ang0Idx);
+          var c0 = cosQ8(ang0Idx);
 
-          const x0 = 160 + ((s0 * r0) >> 8);
-          const y0 = 128 + ((c0 * r0) >> 8);
-          const x1 = 160 + divTrunc(s0 * r0, 136);
-          const y1 = 128 + divTrunc(c0 * r0, 136);
+          var x0 = 160 + ((s0 * r0) >> 8);
+          var y0 = 128 + ((c0 * r0) >> 8);
+          var x1 = 160 + divTrunc(s0 * r0, 136);
+          var y1 = 128 + divTrunc(c0 * r0, 136);
 
-          const ang1Idx = ((ang0Byte + 0x24) & 0x0FFE) >> 1;
-          const s1 = sinQ8(ang1Idx);
-          const c1 = cosQ8(ang1Idx);
+          var ang1Idx = ((ang0Byte + 0x24) & 0x0FFE) >> 1;
+          var s1 = sinQ8(ang1Idx);
+          var c1 = cosQ8(ang1Idx);
 
-          const x2 = 160 + ((s1 * r0) >> 8);
-          const y2 = 128 + ((c1 * r0) >> 8);
-          const x3 = 160 + divTrunc(s1 * r0, 136);
-          const y3 = 128 + divTrunc(c1 * r0, 136);
+          var x2 = 160 + ((s1 * r0) >> 8);
+          var y2 = 128 + ((c1 * r0) >> 8);
+          var x3 = 160 + divTrunc(s1 * r0, 136);
+          var y3 = 128 + divTrunc(c1 * r0, 136);
 
           px4[0] = x0; px4[1] = x1; px4[2] = x3; px4[3] = x2;
           py4[0] = y0; py4[1] = y1; py4[2] = y3; py4[3] = y2;
@@ -6865,35 +6865,35 @@
     }
 
     drawTextLine(line, baseY) {
-      let totalW = 0;
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
+      var totalW = 0;
+      for (var i = 0; i < line.length; i++) {
+        var ch = line[i];
         if (ch === ' ') {
           totalW += 16;
         } else {
-          const ci = ALPHA.indexOf(ch);
+          var ci = ALPHA.indexOf(ch);
           if (ci >= 0) totalW += this.widths[ci] + 4;
         }
       }
       if (totalW >= 4) totalW -= 4;
-      let penX = HIRES_W > totalW ? ((HIRES_W - totalW) >>> 1) : 0;
+      var penX = HIRES_W > totalW ? ((HIRES_W - totalW) >>> 1) : 0;
 
-      for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
+      for (var i = 0; i < line.length; i++) {
+        var ch = line[i];
         if (ch === ' ') {
           penX += 16;
           continue;
         }
-        const ci = ALPHA.indexOf(ch);
+        var ci = ALPHA.indexOf(ch);
         if (ci < 0) continue;
-        const gw = Math.min(32, this.widths[ci]);
-        for (let gy = 0; gy < 15; gy++) {
-          const dy = baseY + gy;
+        var gw = Math.min(32, this.widths[ci]);
+        for (var gy = 0; gy < 15; gy++) {
+          var dy = baseY + gy;
           if (dy >= SRC_H) break;
-          const dstBase = dy * HIRES_W;
-          const gbase = (ci * 15 + gy) * 32;
-          for (let gx = 0; gx < gw; gx++) {
-            const v = this.fontRaw[gbase + gx];
+          var dstBase = dy * HIRES_W;
+          var gbase = (ci * 15 + gy) * 32;
+          for (var gx = 0; gx < gw; gx++) {
+            var v = this.fontRaw[gbase + gx];
             if (v !== 0 && penX + gx < HIRES_W) {
               this.textLayer[dstBase + penX + gx] = v;
             }
@@ -6907,7 +6907,7 @@
       this.vbl = 0;
       this.starIdx = 0;
       this.beams = [];
-      for (let bi = 0; bi < 15; bi++) {
+      for (var bi = 0; bi < 15; bi++) {
         this.beams.push({ life: 0, planeBit: 1, edge: 0, t0: 0, age: 0 });
       }
       this.beamLayer.fill(0);
@@ -6920,79 +6920,79 @@
       this.flyA2 = -231;
       this.flyZ = 0x0078;
       this.flyPal.fill(BLACK_ABGR);
-      for (let i = 1; i < 8; i++) this.flyPal[i] = this.flyRamp[20];
+      for (var i = 1; i < 8; i++) this.flyPal[i] = this.flyRamp[20];
       this.flyCanvas.fill(BLACK_ABGR);
     }
 
     stepFlyVbl() {
-      let d0 = this.flyA0 & 0x0FFE;
-      let d1 = this.flyA1 & 0x0FFE;
-      let d2 = this.flyA2 & 0x0FFE;
-      const d7 = 0x0FFE;
+      var d0 = this.flyA0 & 0x0FFE;
+      var d1 = this.flyA1 & 0x0FFE;
+      var d2 = this.flyA2 & 0x0FFE;
+      var d7 = 0x0FFE;
 
-      let d3 = (d0 - d1) & d7;
-      let d4 = (d0 + d2) & d7;
-      let d5 = (d0 - d2) & d7;
-      const a3 = d3;
-      const a4 = d4;
-      const a5 = d5;
-      const d6 = (d3 - d2) & d7;
+      var d3 = (d0 - d1) & d7;
+      var d4 = (d0 + d2) & d7;
+      var d5 = (d0 - d2) & d7;
+      var a3 = d3;
+      var a4 = d4;
+      var a5 = d5;
+      var d6 = (d3 - d2) & d7;
       d3 = (d3 + d2) & d7;
       d4 = (d4 + d1) & d7;
       d5 = (d5 + d1) & d7;
       d0 = (d0 + d1) & d7;
-      const a6 = d1;
+      var a6 = d1;
       d1 = (d1 - d2) & d7;
       d2 = (d2 + a6) & d7;
 
-      const m0 = (cByte(d2) + cByte(d1)) >> 1;
-      const m1 = (sByte(d1) - sByte(d2)) >> 1;
-      const m2 = -sByte(a6);
-      const m3 = (((cByte(d4) + cByte(d5) - cByte(d3) - cByte(d6)) >> 1) + sByte(a4) - sByte(a5)) >> 1;
-      const m4 = (((sByte(d5) + sByte(d3) - sByte(d4) - sByte(d6)) >> 1) + cByte(a4) + cByte(a5)) >> 1;
-      const m5 = (-sByte(d0) - sByte(a3)) >> 1;
-      const m6 = (((sByte(d4) + sByte(d5) - sByte(d3) - sByte(d6)) >> 1) + cByte(a5) - cByte(a4)) >> 1;
-      const m7 = (((cByte(d4) - cByte(d5) - cByte(d3) + cByte(d6)) >> 1) + sByte(a4) + sByte(a5)) >> 1;
-      const m8 = (cByte(d0) + cByte(a3)) >> 1;
+      var m0 = (cByte(d2) + cByte(d1)) >> 1;
+      var m1 = (sByte(d1) - sByte(d2)) >> 1;
+      var m2 = -sByte(a6);
+      var m3 = (((cByte(d4) + cByte(d5) - cByte(d3) - cByte(d6)) >> 1) + sByte(a4) - sByte(a5)) >> 1;
+      var m4 = (((sByte(d5) + sByte(d3) - sByte(d4) - sByte(d6)) >> 1) + cByte(a4) + cByte(a5)) >> 1;
+      var m5 = (-sByte(d0) - sByte(a3)) >> 1;
+      var m6 = (((sByte(d4) + sByte(d5) - sByte(d3) - sByte(d6)) >> 1) + cByte(a5) - cByte(a4)) >> 1;
+      var m7 = (((cByte(d4) - cByte(d5) - cByte(d3) + cByte(d6)) >> 1) + sByte(a4) + sByte(a5)) >> 1;
+      var m8 = (cByte(d0) + cByte(a3)) >> 1;
 
-      const px = new Int32Array(12);
-      const py = new Int32Array(12);
-      const pz = new Int32Array(12);
-      for (let i = 0; i < 12; i++) {
-        const v = this.flyVerts[i];
-        const rz = (m6 * v[0] + m7 * v[1] + m8 * v[2]) >> 8;
-        const denom = Math.max(24, rz + this.flyZ);
-        const rx = (m0 * v[0] + m1 * v[1] + m2 * v[2]) >> 8;
-        const ry = (m3 * v[0] + m4 * v[1] + m5 * v[2]) >> 8;
+      var px = new Int32Array(12);
+      var py = new Int32Array(12);
+      var pz = new Int32Array(12);
+      for (var i = 0; i < 12; i++) {
+        var v = this.flyVerts[i];
+        var rz = (m6 * v[0] + m7 * v[1] + m8 * v[2]) >> 8;
+        var denom = Math.max(24, rz + this.flyZ);
+        var rx = (m0 * v[0] + m1 * v[1] + m2 * v[2]) >> 8;
+        var ry = (m3 * v[0] + m4 * v[1] + m5 * v[2]) >> 8;
         pz[i] = rz;
         px[i] = divTrunc(rx * 800, denom) + 160;
         py[i] = divTrunc(ry * 800, denom) + 140;
       }
 
-      const vis = [];
-      for (let fi = 0; fi < FLY_FACES.length; fi++) {
-        const face = FLY_FACES[fi];
-        const v0 = face.verts[0];
-        const v1 = face.verts[1];
-        const v2 = face.verts[2];
-        const cross = (px[v0] - px[v1]) * (py[v2] - py[v1]) - (py[v0] - py[v1]) * (px[v2] - px[v1]);
+      var vis = [];
+      for (var fi = 0; fi < FLY_FACES.length; fi++) {
+        var face = FLY_FACES[fi];
+        var v0 = face.verts[0];
+        var v1 = face.verts[1];
+        var v2 = face.verts[2];
+        var cross = (px[v0] - px[v1]) * (py[v2] - py[v1]) - (py[v0] - py[v1]) * (px[v2] - px[v1]);
         if (cross >= 0) continue;
 
         if (face.shadeDiv > 0 && face.colSlot !== 0) {
-          let shadeIdx = divTrunc(-cross, face.shadeDiv);
+          var shadeIdx = divTrunc(-cross, face.shadeDiv);
           if (shadeIdx < 0 || shadeIdx >= 75) shadeIdx = 72;
           this.flyPal[face.colSlot] = this.flyRamp[shadeIdx];
         }
 
-        let zSum = 0;
-        for (let k = 0; k < face.verts.length; k++) zSum += pz[face.verts[k]];
+        var zSum = 0;
+        for (var k = 0; k < face.verts.length; k++) zSum += pz[face.verts[k]];
         vis.push({ idx: fi, zAvg: divTrunc(zSum, face.verts.length) });
       }
 
       // Painter's sort back-to-front
-      for (let i = 1; i < vis.length; i++) {
-        const key = vis[i];
-        let j = i;
+      for (var i = 1; i < vis.length; i++) {
+        var key = vis[i];
+        var j = i;
         while (j > 0 && vis[j - 1].zAvg < key.zAvg) {
           vis[j] = vis[j - 1];
           j--;
@@ -7001,12 +7001,12 @@
       }
 
       this.flyCanvas.fill(BLACK_ABGR);
-      const fx = new Int32Array(8);
-      const fy = new Int32Array(8);
-      for (let i = 0; i < vis.length; i++) {
-        const face = FLY_FACES[vis[i].idx];
-        const n = face.verts.length;
-        for (let k = 0; k < n; k++) {
+      var fx = new Int32Array(8);
+      var fy = new Int32Array(8);
+      for (var i = 0; i < vis.length; i++) {
+        var face = FLY_FACES[vis[i].idx];
+        var n = face.verts.length;
+        for (var k = 0; k < n; k++) {
           fx[k] = px[face.verts[k]];
           fy[k] = py[face.verts[k]];
         }
@@ -7022,13 +7022,13 @@
     }
 
     renderFly(outFb, width, height) {
-      const flyCanvas = this.flyCanvas;
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const srcBase = sy * SRC_W;
-        const dstBase = dy * width;
-        for (let dx = 0; dx < width; dx++) {
-          const sx = ((dx * SRC_W) / width) | 0;
+      var flyCanvas = this.flyCanvas;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var srcBase = sy * SRC_W;
+        var dstBase = dy * width;
+        for (var dx = 0; dx < width; dx++) {
+          var sx = ((dx * SRC_W) / width) | 0;
           outFb[dstBase + dx] = flyCanvas[srcBase + sx];
         }
       }
@@ -7040,22 +7040,22 @@
 
       this.beamLayer.fill(0);
 
-      const ox = 160;
-      const oy = 123;
-      const qx = this.qxScratch;
-      const qy = this.qyScratch;
+      var ox = 160;
+      var oy = 123;
+      var qx = this.qxScratch;
+      var qy = this.qyScratch;
 
-      for (let i = 0; i < this.beams.length; i++) {
-        const b = this.beams[i];
+      for (var i = 0; i < this.beams.length; i++) {
+        var b = this.beams[i];
         b.life--;
         if (b.life < 0) {
           b.life = (nextRand16(this.prng) & 0xFF) + 1;
-          let p = 0;
+          var p = 0;
           while (p === 0) {
             p = nextRand16(this.prng) & 3;
           }
           b.planeBit = 1 << (p - 1);
-          const eSlot = (nextRand16(this.prng) % 48) >>> 1;
+          var eSlot = (nextRand16(this.prng) % 48) >>> 1;
           b.edge = EDGE_TABLE[eSlot];
           b.t0 = nextRand16(this.prng) & 0x7F;
           b.age = 0;
@@ -7065,25 +7065,25 @@
           b.life = 0;
           continue;
         }
-        const wp = WIDTH_TABLE[b.age];
-        const tHi = wp[1] + b.t0;
-        const tLo = wp[0] + b.t0;
+        var wp = WIDTH_TABLE[b.age];
+        var tHi = wp[1] + b.t0;
+        var tLo = wp[0] + b.t0;
         if (tHi < 0 || tHi >= 128 || tLo < 0 || tLo >= 128) {
           b.life = 0;
           continue;
         }
 
         if (tHi !== tLo) {
-          const e = b.edge;
-          const vx0 = this.triX[e];
-          const vy0 = this.triY[e];
-          const dxE = this.triX[e + 1] - vx0;
-          const dyE = this.triY[e + 1] - vy0;
+          var e = b.edge;
+          var vx0 = this.triX[e];
+          var vy0 = this.triY[e];
+          var dxE = this.triX[e + 1] - vx0;
+          var dyE = this.triY[e + 1] - vy0;
 
-          const pxHi = vx0 + ((dxE * tHi) >> 7);
-          const pyHi = vy0 + ((dyE * tHi) >> 7);
-          const pxLo = vx0 + ((dxE * tLo) >> 7);
-          const pyLo = vy0 + ((dyE * tLo) >> 7);
+          var pxHi = vx0 + ((dxE * tHi) >> 7);
+          var pyHi = vy0 + ((dyE * tHi) >> 7);
+          var pxLo = vx0 + ((dxE * tLo) >> 7);
+          var pyLo = vy0 + ((dyE * tLo) >> 7);
 
           qx[0] = pxLo; qx[1] = pxHi; qx[2] = ox + (pxHi - ox) * 32; qx[3] = ox + (pxLo - ox) * 32;
           qy[0] = pyLo; qy[1] = pyHi; qy[2] = oy + (pyHi - oy) * 32; qy[3] = oy + (pyLo - oy) * 32;
@@ -7096,34 +7096,34 @@
     }
 
     render(outFb, width, height) {
-      const fadeStep = this.vbl < FADE_STEPS.length ? FADE_STEPS[this.vbl] : 10;
+      var fadeStep = this.vbl < FADE_STEPS.length ? FADE_STEPS[this.vbl] : 10;
 
-      const pal32 = this.pal32Scratch;
-      for (let i = 0; i < 32; i++) pal32[i] = fadeFromWhiteAbgr(this.beamPal[i], fadeStep);
-      const tpal4 = this.tpal4Scratch;
-      for (let i = 0; i < 4; i++) tpal4[i] = fadeFromWhiteAbgr(this.textPal[i], fadeStep);
+      var pal32 = this.pal32Scratch;
+      for (var i = 0; i < 32; i++) pal32[i] = fadeFromWhiteAbgr(this.beamPal[i], fadeStep);
+      var tpal4 = this.tpal4Scratch;
+      for (var i = 0; i < 4; i++) tpal4[i] = fadeFromWhiteAbgr(this.textPal[i], fadeStep);
 
-      const bgStar = this.starburst[this.starIdx];
-      const triMask = this.triMask;
-      const beamLayer = this.beamLayer;
-      const textLayer = this.textLayer;
+      var bgStar = this.starburst[this.starIdx];
+      var triMask = this.triMask;
+      var beamLayer = this.beamLayer;
+      var textLayer = this.textLayer;
 
-      for (let dy = 0; dy < height; dy++) {
-        const sy = ((dy * SRC_H) / height) | 0;
-        const rowOff = sy * SRC_W;
-        const hrowOff = sy * HIRES_W;
-        const dstBase = dy * width;
+      for (var dy = 0; dy < height; dy++) {
+        var sy = ((dy * SRC_H) / height) | 0;
+        var rowOff = sy * SRC_W;
+        var hrowOff = sy * HIRES_W;
+        var dstBase = dy * width;
 
-        for (let dx = 0; dx < width; dx++) {
-          const hx = ((dx * HIRES_W) / width) | 0;
-          const tv = textLayer[hrowOff + hx];
+        for (var dx = 0; dx < width; dx++) {
+          var hx = ((dx * HIRES_W) / width) | 0;
+          var tv = textLayer[hrowOff + hx];
           if (tv !== 0) {
             outFb[dstBase + dx] = tpal4[tv & 3];
             continue;
           }
-          const sx = ((dx * SRC_W) / width) | 0;
-          const off = rowOff + sx;
-          const colIdx = (triMask[off] << 4) | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1);
+          var sx = ((dx * SRC_W) / width) | 0;
+          var off = rowOff + sx;
+          var colIdx = (triMask[off] << 4) | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1);
           outFb[dstBase + dx] = pal32[colIdx];
         }
       }
@@ -7167,7 +7167,7 @@
    */
 
   /** Exact 16 top-level stage identifiers (18 visual scenes including 8B & 11B). */
-  const ActiveStage = Object.freeze({
+  var ActiveStage = Object.freeze({
     PART1_INTRO: 'part1_intro',
     PART2_GLITCH: 'part2_glitch',
     PART2_VOXEL: 'part2_voxel',
@@ -7187,7 +7187,7 @@
   });
 
   /** Ordered list of all 18 selectable scenes for UI/keyboard navigation. */
-  const STAGE_MENU = Object.freeze([
+  var STAGE_MENU = Object.freeze([
     { id: 'part1_intro',   pos: 0x00, row: 0x00, label: '01/18 Opening Credits' },
     { id: 'part2_glitch',  pos: 0x04, row: 0x3A, label: '02/18 Glitch Collapse' },
     { id: 'part2_voxel',   pos: 0x05, row: 0x00, label: '03/18 Voxel Landscape' },
@@ -7346,27 +7346,27 @@
         return { pos: 0x1C, row: 0x3C };
       }
 
-      const targets = {
-        [ActiveStage.PART1_INTRO]: [0x00, 0x00],
-        [ActiveStage.PART2_GLITCH]: [0x04, 0x3A],
-        [ActiveStage.PART2_VOXEL]: [0x05, 0x00],
-        [ActiveStage.PART3_TITLE]: [0x07, 0x0A],
-        [ActiveStage.PART4_SPHERE]: [0x08, 0x00],
-        [ActiveStage.PART5_GOURAUD]: [0x0A, 0x00],
-        [ActiveStage.PART6_CRACK]: [0x0C, 0x22],
-        [ActiveStage.PART7_BEAMS]: [0x0C, 0x3C],
-        [ActiveStage.PART8_VOID]: [0x0F, 0x00],
-        [ActiveStage.PART9_WARPER]: [0x13, 0x16],
-        [ActiveStage.PART10_FLASH]: [0x18, 0x00],
-        [ActiveStage.PART11_MORPH]: [0x18, 0x0C],
-        [ActiveStage.PART12_PLASMA]: [0x20, 0x00],
-        [ActiveStage.PART13_SCROLLER]: [0x24, 0x00],
-        [ActiveStage.PART14_FLY]: [0x27, 0x2E],
-        [ActiveStage.PART14_END]: [0x27, 0x3F],
+      var targets = {
+        part1_intro: [0x00, 0x00],
+        part2_glitch: [0x04, 0x3A],
+        part2_voxel: [0x05, 0x00],
+        part3_title: [0x07, 0x0A],
+        part4_sphere: [0x08, 0x00],
+        part5_gouraud: [0x0A, 0x00],
+        part6_crack: [0x0C, 0x22],
+        part7_beams: [0x0C, 0x3C],
+        part8_void: [0x0F, 0x00],
+        part9_warper: [0x13, 0x16],
+        part10_flash: [0x18, 0x00],
+        part11_morph: [0x18, 0x0C],
+        part12_plasma: [0x20, 0x00],
+        part13_scroller: [0x24, 0x00],
+        part14_fly: [0x27, 0x2E],
+        part14_end: [0x27, 0x3F],
       };
-      const target = targets[stageId] || [0, 0];
-      const pos = target[0];
-      const row = target[1];
+      var target = targets[stageId] || [0, 0];
+      var pos = target[0];
+      var row = target[1];
 
       this.endReached = stageId === ActiveStage.PART14_END;
       this.music.seek(pos, row);
@@ -7375,7 +7375,7 @@
       if (stageId === ActiveStage.PART1_INTRO) {
         this.part1.reset();
       } else if (stageId === ActiveStage.PART2_GLITCH && this.part1.vblTick < 128) {
-        for (let i = 0; i < 128; i++) this.part1.stepVbl();
+        for (var i = 0; i < 128; i++) this.part1.stepVbl();
       }
 
       this.resetStage(stageId);
@@ -7391,11 +7391,11 @@
       if (this.paused) return;
       this.vblCount++;
 
-      const sw = externalSyncWord !== undefined ? externalSyncWord : this.music.syncWord();
+      var sw = externalSyncWord !== undefined ? externalSyncWord : this.music.syncWord();
       this.lastSyncWord = sw;
       if (sw >= 0x273F) this.endReached = true;
 
-      const stage = this.stageForSyncWord(sw);
+      var stage = this.stageForSyncWord(sw);
       if (stage !== this.prevStage) {
         this.resetStage(stage);
         this.prevStage = stage;
