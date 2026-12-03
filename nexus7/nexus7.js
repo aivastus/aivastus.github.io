@@ -3692,7 +3692,9 @@
         this.targetPalRgb[i] = readU32LE(palBytes, i * 4);
       }
 
-      this.beamCount = new Uint8Array(SRC_W * SRC_H);
+      // Scanline differential buffer (`SRC_W + 1` stride) replaces 180k per-pixel
+      // `beamCount++` writes + 82k `.fill(0)` with 2 writes per triangle scanline!
+      this.beamDelta = new Int8Array(SRC_H * (SRC_W + 1));
       this.portalMask = new Uint8Array(SRC_W * SRC_H);
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.livePal64 = new Uint32Array(64);
@@ -3719,7 +3721,7 @@
       this.drawCx = INIT_CX;
       this.drawCy = INIT_CY;
       this.drawScale = INIT_SCALE;
-      this.beamCount.fill(0);
+      this.beamDelta.fill(0);
       this.portalMask.fill(0);
       this.canvas.fill(packAbgr(255, 255, 255));
       this._updateRotation();
@@ -3820,9 +3822,7 @@
 
 
   Part07Beams.prototype.render = function (outFb, width, height) {
-      this.beamCount.fill(0);
-      this.portalMask.fill(0);
-
+      // Note: `beamDelta` and `portalMask` are cleared on-the-fly during Step 3!
       var cxB = this.drawCx;
       var cyB = this.drawCy;
       var scB = this.drawScale;
@@ -3899,60 +3899,110 @@
         var invMaj2 = 1.0 / (rMaj * rMaj);
         var invMin2 = 1.0 / (rMin * rMin);
 
+        // Exact per-row quadratic chord solve (`A*rx^2 + B*rx + C <= 0`) replaces
+        // ~43,000 double-precision per-pixel evaluations with O(rows) math!
+        var qA = ux * ux * invMin2 + uy * uy * invMaj2;
+        var qBk = 2.0 * ux * uy * (invMin2 - invMaj2);
+        var qCk = uy * uy * invMin2 + ux * ux * invMaj2;
+        var inv2A = 0.5 / qA;
+
         for (var y = iy0; y <= iy1; y++) {
           var ry = y - py;
-          var rowBase = y * SRC_W;
-          for (var x = ix0; x <= ix1; x++) {
-            var rx = x - px;
-            var along = rx * ux + ry * uy;
-            var perp = -rx * uy + ry * ux;
-            if (along * along * invMin2 + perp * perp * invMaj2 <= 1.0) {
-              portalMask[rowBase + x] = 1;
-            }
+          var qB = qBk * ry;
+          var qC = qCk * ry * ry - 1.0;
+          var disc = qB * qB - 4.0 * qA * qC;
+          if (disc < 0) continue;
+          var sd = Math.sqrt(disc);
+          var x0 = Math.ceil(px + (-qB - sd) * inv2A);
+          var x1 = Math.floor(px + (-qB + sd) * inv2A);
+          if (x0 < ix0) x0 = ix0;
+          if (x1 > ix1) x1 = ix1;
+          // Guard exact 1-ULP IEEE-754 boundary parity against `along^2*invMin2 + perp^2*invMaj2 <= 1.0`
+          while (x0 > ix0) {
+            var rx = (x0 - 1) - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) x0--; else break;
+          }
+          while (x0 <= x1) {
+            var rx = x0 - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) break; else x0++;
+          }
+          while (x1 < ix1) {
+            var rx = (x1 + 1) - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) x1++; else break;
+          }
+          while (x1 >= x0) {
+            var rx = x1 - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) break; else x1--;
+          }
+          if (x0 <= x1) {
+            var rowBase = y * SRC_W;
+            portalMask.fill(1, rowBase + x0, rowBase + x1 + 1);
           }
         }
       }
 
-      // 3. Compose exact 6-bitplane AGA palette index per pixel
-      // Precompute exact integer sphere chord `[sx0, sx1]` per row instead of testing
-      // `dx*dx + dy2 <= sphR2` 81,920 times, and write directly into `outFb` at 320×256!
+      // 3. Single-pass prefix-sum + 6-bitplane AGA palette compose + on-the-fly clear!
       var bgShifted = this.bgShifted;
-      var beamCnt = this.beamCount;
+      var beamDelta = this.beamDelta;
       var pal64 = this.livePal64;
       var direct320 = width === SRC_W && height === SRC_H;
       var dstBuf = direct320 ? outFb : this.canvas;
+      var dStride = SRC_W + 1;
 
       for (var y = 0; y < SRC_H; y++) {
         var dy = y - cyB;
         var rem = sphR2 - dy * dy;
         var rowBase = y * SRC_W;
+        var dRow = y * dStride;
+        var bc = 0;
 
         if (rem < 0) {
           for (var x = 0; x < SRC_W; x++) {
+            var d = beamDelta[dRow + x];
+            if (d !== 0) { bc += d; beamDelta[dRow + x] = 0; }
             var idx = rowBase + x;
-            var bc = beamCnt[idx];
-            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+            var p = portalMask[idx];
+            if (p !== 0) portalMask[idx] = 0;
+            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
           }
         } else {
           var half = Math.floor(Math.sqrt(rem));
           var sx0 = cxB - half > 0 ? cxB - half : 0;
           var sx1 = cxB + half < SRC_W - 1 ? cxB + half : SRC_W - 1;
           for (var x = 0; x < sx0; x++) {
+            var d = beamDelta[dRow + x];
+            if (d !== 0) { bc += d; beamDelta[dRow + x] = 0; }
             var idx = rowBase + x;
-            var bc = beamCnt[idx];
-            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+            var p = portalMask[idx];
+            if (p !== 0) portalMask[idx] = 0;
+            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
           }
           for (var x = sx0; x <= sx1; x++) {
+            var d = beamDelta[dRow + x];
+            if (d !== 0) { bc += d; beamDelta[dRow + x] = 0; }
             var idx = rowBase + x;
-            var bc = beamCnt[idx];
-            dstBuf[idx] = pal64[bgShifted[idx] | 8 | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+            var p = portalMask[idx];
+            if (p !== 0) portalMask[idx] = 0;
+            dstBuf[idx] = pal64[bgShifted[idx] | 8 | ((bc < 3 ? bc : 3) << 1) | p];
           }
           for (var x = sx1 + 1; x < SRC_W; x++) {
+            var d = beamDelta[dRow + x];
+            if (d !== 0) { bc += d; beamDelta[dRow + x] = 0; }
             var idx = rowBase + x;
-            var bc = beamCnt[idx];
-            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | portalMask[idx]];
+            var p = portalMask[idx];
+            if (p !== 0) portalMask[idx] = 0;
+            dstBuf[idx] = pal64[bgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
           }
         }
+        beamDelta[dRow + SRC_W] = 0;
       }
 
       if (direct320) return;
@@ -3993,7 +4043,8 @@
       var iyEnd = Math.min(SRC_H - 1, Math.floor(y2));
       if (iyStart > iyEnd) return;
 
-      var beamCnt = this.beamCount;
+      var beamDelta = this.beamDelta;
+      var dStride = SRC_W + 1;
       for (var y = iyStart; y <= iyEnd; y++) {
         var xa = x0 + (x2 - x0) * ((y - y0) / totalH);
         var xb;
@@ -4008,10 +4059,9 @@
         var ix1 = Math.min(SRC_W - 1, Math.floor(xa > xb ? xa : xb));
         if (ix0 > ix1) continue;
 
-        var rowBase = y * SRC_W;
-        for (var x = ix0; x <= ix1; x++) {
-          if (beamCnt[rowBase + x] < 255) beamCnt[rowBase + x]++;
-        }
+        var dRow = y * dStride;
+        beamDelta[dRow + ix0]++;
+        beamDelta[dRow + ix1 + 1]--;
       }
     };
     return { Part07Beams: Part07Beams };
@@ -4727,6 +4777,7 @@
   function Part09Warper(assets) {
       this.texRaw = assets['part09_texture.bin'];
       this.spriteData = assets['part09_sprites.bin'];
+      this.suppressSprite = false;
 
       this.texR = new Uint8Array(65536);
       this.texG = new Uint8Array(65536);
@@ -4978,7 +5029,7 @@
         }
       }
 
-      if (this.sprVisible) {
+      if (this.sprVisible && !this.suppressSprite) {
         var spr = this.spriteData;
         var sprHx = this.sprHx;
         if (sprHx < 640 && sprHx + SPR_W > 0) {
@@ -5002,6 +5053,21 @@
           }
         }
       }
+    };
+
+
+  /** Returns active HIRES 128×32 hardware sprite descriptor for GPU overlay compositing. */
+  Part09Warper.prototype.getHardwareSprite = function () {
+      if (!this.displayOn || !this.sprVisible) return null;
+      if (this.sprHx >= 640 || this.sprHx + SPR_W <= 0) return null;
+      return {
+        pixels: this.spriteData,
+        pal: SPR_PAL,
+        w: SPR_W,
+        h: SPR_H,
+        hx: this.sprHx,
+        y: SPR_Y0,
+      };
     };
 
   function v8Signed(u8) {
@@ -6351,6 +6417,7 @@
   var BLACK_ABGR = packAbgr(0, 0, 0);
   var SPR_COL1 = packAbgr(0xEE, 0xEE, 0xEE);
   var SPR_COL2 = packAbgr(0x88, 0x88, 0x88);
+  var SPR_PAL12 = new Uint32Array([0, SPR_COL1, SPR_COL2, BLACK_ABGR]);
 
   /** Precomputed 4096-entry RGB12 (`0x0RGB`) -> little-endian Canvas2D ABGR32 LUT. */
   var RGB12_TO_ABGR = new Uint32Array(4096);
@@ -6404,6 +6471,7 @@
   function Part12Plasma(assets) {
       var rampsRaw = assets['part12_ramps.bin'];
       this.sprRaw = assets['part12_sprites.bin'];
+      this.suppressSprite = false;
 
       this.rampA = new Uint16Array(15);
       this.rampB = new Uint16Array(15);
@@ -6642,7 +6710,7 @@
         rowOrder[43 + i] = botRows[i];
       }
 
-      var sprXOpt = spriteXPos(this.vbl);
+      var sprXOpt = this.suppressSprite ? null : spriteXPos(this.vbl);
       var hasSpr = sprXOpt !== null;
       var sprX = hasSpr ? sprXOpt : 0;
       var sprRaw = this.sprRaw;
@@ -6729,6 +6797,22 @@
           }
         }
       }
+    };
+
+
+  /** Returns active HIRES 128×32 hardware sprite descriptor for GPU overlay compositing. */
+  Part12Plasma.prototype.getHardwareSprite = function () {
+      if (this.done) return null;
+      var hx = spriteXPos(this.vbl);
+      if (hx === null || hx >= 640 || hx + 128 <= 0) return null;
+      return {
+        pixels: this.sprRaw,
+        pal: SPR_PAL12,
+        w: 128,
+        h: 32,
+        hx: hx,
+        y: 14,
+      };
     };
     return { Part12Plasma: Part12Plasma };
   })();
@@ -7402,6 +7486,57 @@
     }
   }
 
+  var BEAM_EDGE_STRIDE = 324; // >= SRC_W + 1 and multiple of 4 for fast Uint32Array zero-fill
+
+  /** Scanline XOR-edge differential fill (2 byte writes per scanline vs ~150 pixel XORs!). */
+  function fillPolyXorEdge(edgeBuf, ptsX, ptsY, n, maskBit) {
+    if (n < 3) return;
+    var minY = SRC_H;
+    var maxY = -1;
+    for (var i = 0; i < n; i++) {
+      var py = ptsY[i];
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+    if (minY < 0) minY = 0;
+    if (maxY > SRC_H - 1) maxY = SRC_H - 1;
+    if (minY > maxY) return;
+
+    var nodes = POLY_NODES;
+    for (var y = minY; y <= maxY; y++) {
+      var nc = 0;
+      var j = n - 1;
+      for (var i = 0; i < n; i++) {
+        var yi = ptsY[i];
+        var yj = ptsY[j];
+        if ((yi < y && yj >= y) || (yj < y && yi >= y)) {
+          if (nc < 16) {
+            nodes[nc++] = ptsX[i] + divTrunc((y - yi) * (ptsX[j] - ptsX[i]), yj - yi);
+          }
+        }
+        j = i;
+      }
+      for (var a = 1; a < nc; a++) {
+        var key = nodes[a];
+        var b = a;
+        while (b > 0 && nodes[b - 1] > key) {
+          nodes[b] = nodes[b - 1];
+          b--;
+        }
+        nodes[b] = key;
+      }
+      var eRow = y * BEAM_EDGE_STRIDE;
+      for (var k = 0; k + 1 < nc; k += 2) {
+        var x0 = nodes[k] > 0 ? nodes[k] : 0;
+        var x1 = nodes[k + 1] < SRC_W - 1 ? nodes[k + 1] : SRC_W - 1;
+        if (x0 <= x1) {
+          edgeBuf[eRow + x0] ^= maskBit;
+          edgeBuf[eRow + x1 + 1] ^= maskBit;
+        }
+      }
+    }
+  }
+
   function fillPolyColor(dst, ptsX, ptsY, n, color) {
     if (n < 3) return;
     var minY = SRC_H;
@@ -7558,7 +7693,10 @@
         }
       }
 
-      this.beamLayer = new Uint8Array(SRC_W * SRC_H);
+      // Scanline XOR-edge differential buffer (non-destructive on render, cleared 4 bytes/op!)
+      this.beamXorEdge = new Uint8Array(SRC_H * BEAM_EDGE_STRIDE);
+      this.beamXorEdge32 = new Uint32Array(this.beamXorEdge.buffer);
+      this.beamRowScratch = new Uint8Array(SRC_W);
       this.flyCanvas = new Uint32Array(SRC_W * SRC_H);
       this.flyPal = new Uint32Array(8);
       this.pal32Scratch = new Uint32Array(32);
@@ -7634,7 +7772,7 @@
       for (var bi = 0; bi < 15; bi++) {
         this.beams.push({ life: 0, planeBit: 1, edge: 0, t0: 0, age: 0 });
       }
-      this.beamLayer.fill(0);
+      this.beamXorEdge32.fill(0);
       this.abCount = 0;
       this.beamDirty = false;
       this.resetFly();
@@ -7877,8 +8015,8 @@
 
   Part14End.prototype._rebuildBeamLayer = function () {
       this.beamDirty = false;
-      var beamLayer = this.beamLayer;
-      beamLayer.fill(0);
+      this.beamXorEdge32.fill(0);
+      var edgeBuf = this.beamXorEdge;
       var abQx = this.abQx;
       var abQy = this.abQy;
       var abBit = this.abBit;
@@ -7889,7 +8027,7 @@
         var qBase = i * 4;
         qx[0] = abQx[qBase]; qx[1] = abQx[qBase + 1]; qx[2] = abQx[qBase + 2]; qx[3] = abQx[qBase + 3];
         qy[0] = abQy[qBase]; qy[1] = abQy[qBase + 1]; qy[2] = abQy[qBase + 2]; qy[3] = abQy[qBase + 3];
-        fillPolyXor(beamLayer, qx, qy, 4, abBit[i]);
+        fillPolyXorEdge(edgeBuf, qx, qy, 4, abBit[i]);
       }
     };
 
@@ -7906,26 +8044,32 @@
 
       var bgStar = this.starburst[this.starIdx];
       var triShifted = this.triMaskShifted;
-      var beamLayer = this.beamLayer;
+      var edgeBuf = this.beamXorEdge;
       var textLayer = this.textLayer;
       var textRowNonEmpty = this.textRowNonEmpty;
 
       if (width === SRC_W && height === SRC_H) {
         for (var sy = 0; sy < SRC_H; sy++) {
           var rowOff = sy * SRC_W;
+          var eRow = sy * BEAM_EDGE_STRIDE;
+          var b = 0;
           if (textRowNonEmpty[sy] === 0) {
             for (var sx = 0; sx < SRC_W; sx++) {
+              var ev = edgeBuf[eRow + sx];
+              if (ev !== 0) b ^= ev;
               var off = rowOff + sx;
-              outFb[off] = pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+              outFb[off] = pal32[triShifted[off] | ((b & 7) << 1) | (bgStar[off] & 1)];
             }
           } else {
             var hrowOff = sy * HIRES_W;
             for (var sx = 0; sx < SRC_W; sx++) {
+              var ev = edgeBuf[eRow + sx];
+              if (ev !== 0) b ^= ev;
               var tv = textLayer[hrowOff + (sx << 1)];
               var off = rowOff + sx;
               outFb[off] = tv !== 0
                 ? tpal4[tv & 3]
-                : pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+                : pal32[triShifted[off] | ((b & 7) << 1) | (bgStar[off] & 1)];
             }
           }
         }
@@ -7935,18 +8079,24 @@
       if (width === HIRES_W && height === SRC_H) {
         for (var sy = 0; sy < SRC_H; sy++) {
           var rowOff = sy * SRC_W;
+          var eRow = sy * BEAM_EDGE_STRIDE;
           var dstBase = sy * HIRES_W;
+          var b = 0;
           if (textRowNonEmpty[sy] === 0) {
             for (var sx = 0, d = dstBase; sx < SRC_W; sx++, d += 2) {
+              var ev = edgeBuf[eRow + sx];
+              if (ev !== 0) b ^= ev;
               var off = rowOff + sx;
-              var c = pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+              var c = pal32[triShifted[off] | ((b & 7) << 1) | (bgStar[off] & 1)];
               outFb[d] = c;
               outFb[d + 1] = c;
             }
           } else {
             for (var sx = 0, d = dstBase; sx < SRC_W; sx++, d += 2) {
+              var ev = edgeBuf[eRow + sx];
+              if (ev !== 0) b ^= ev;
               var off = rowOff + sx;
-              var c = pal32[triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1)];
+              var c = pal32[triShifted[off] | ((b & 7) << 1) | (bgStar[off] & 1)];
               var tv0 = textLayer[d];
               var tv1 = textLayer[d + 1];
               outFb[d] = tv0 !== 0 ? tpal4[tv0 & 3] : c;
@@ -7957,8 +8107,19 @@
         return;
       }
 
+      var rowScratch = this.beamRowScratch;
+      var cachedSy = -1;
       for (var dy = 0; dy < height; dy++) {
         var sy = ((dy * SRC_H) / height) | 0;
+        if (sy !== cachedSy) {
+          cachedSy = sy;
+          var eRow = sy * BEAM_EDGE_STRIDE;
+          var b = 0;
+          for (var sx = 0; sx < SRC_W; sx++) {
+            b ^= edgeBuf[eRow + sx];
+            rowScratch[sx] = b;
+          }
+        }
         var rowOff = sy * SRC_W;
         var hrowOff = sy * HIRES_W;
         var dstBase = dy * width;
@@ -7972,7 +8133,7 @@
           }
           var sx = ((dx * SRC_W) / width) | 0;
           var off = rowOff + sx;
-          var colIdx = triShifted[off] | ((beamLayer[off] & 7) << 1) | (bgStar[off] & 1);
+          var colIdx = triShifted[off] | ((rowScratch[sx] & 7) << 1) | (bgStar[off] & 1);
           outFb[dstBase + dx] = pal32[colIdx];
         }
       }
@@ -8301,6 +8462,21 @@
         case ActiveStage.PART14_FLY: this.part14.renderFly(outFb, width, height); break;
         case ActiveStage.PART14_END: this.part14.render(outFb, width, height); break;
       }
+    };
+
+
+  /** Enables/disables GPU hardware-sprite separation for HIRES labels in 320×256 LoRes mode. */
+  DemoEngine.prototype.setHardwareSpriteMode = function (enabled) {
+      this.part9.suppressSprite = !!enabled;
+      this.part12.suppressSprite = !!enabled;
+    };
+
+
+  /** Returns active HIRES hardware sprite (`"MOTION BLUR"` / `"PLASMA ZOOM"`) for GPU overlay. */
+  DemoEngine.prototype.getHardwareSprite = function () {
+      if (this.prevStage === ActiveStage.PART9_WARPER) return this.part9.getHardwareSprite();
+      if (this.prevStage === ActiveStage.PART12_PLASMA) return this.part12.getHardwareSprite();
+      return null;
     };
     return { ActiveStage: ActiveStage, STAGE_MENU: STAGE_MENU, DemoEngine: DemoEngine };
   })();
@@ -8726,7 +8902,11 @@
     '  width: min(100vw, calc(100vh * 4 / 3)); height: min(100vh, calc(100vw * 3 / 4));',
     '  width: min(100dvw, calc(100dvh * 4 / 3)); height: min(100dvh, calc(100dvw * 3 / 4));',
     '  display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;',
-    '  -webkit-justify-content: center; justify-content: center; background: #000; }',
+    '  -webkit-justify-content: center; justify-content: center; background: #000; overflow: hidden; }',
+    '#nexus7-sprite { position: absolute; left: 0; top: 0; width: 20%; height: 12.5%;',
+    '  display: none; pointer-events: none; z-index: 5; image-rendering: -webkit-optimize-contrast;',
+    '  image-rendering: crisp-edges; image-rendering: pixelated;',
+    '  -webkit-backface-visibility: hidden; backface-visibility: hidden; }',
     '#nexus7-canvas { width: 100%; height: 100%; display: block; background: #000;',
     '  image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;',
     '  image-rendering: pixelated; }',
@@ -8852,6 +9032,27 @@
     var fb32 = new Uint32Array(imgData.data.buffer);
     fb32.fill(BLACK_PIXEL);
     ctx2d.putImageData(imgData, 0, 0);
+
+    // Authentic AGA Lisa-style GPU hardware-sprite layer (`128×32` HIRES overlay):
+    // engaged automatically when low-end CPUs drop the playfield to `320×256` LoRes
+    // so `"MOTION BLUR"` and `"PLASMA ZOOM"` stay razor-sharp & glide smoothly at 640-wide HIRES!
+    var sprCanvas = document.getElementById('nexus7-sprite');
+    if (!sprCanvas && stage) {
+      sprCanvas = document.createElement('canvas');
+      sprCanvas.id = 'nexus7-sprite';
+      sprCanvas.width = 128;
+      sprCanvas.height = 32;
+      stage.appendChild(sprCanvas);
+    }
+    var sprCtx = sprCanvas ? sprCanvas.getContext('2d') : null;
+    var sprImg = sprCtx ? sprCtx.createImageData(128, 32) : null;
+    var sprFb32 = sprImg ? new Uint32Array(sprImg.data.buffer) : null;
+    var sprLoadedPixels = null;
+    var sprShowing = false;
+    var sprLastHx = -99999;
+    var sprLastY = -1;
+    var sprLastStageW = 0;
+    var hwSpriteActive = false;
 
     function setRenderWidth(newW) {
       if (renderW === newW) return;
@@ -9156,15 +9357,20 @@
         var r0 = nowMs();
         engine.render(fb32, renderW, renderH);
         presentFrame();
+        updateHardwareSprite();
         var rMs = nowMs() - r0;
 
         // Adaptive low-CPU guard (never triggers on modern devices where rMs < 3 ms):
         // if a slow legacy CPU (e.g. 2011 iPad 2 A5) takes > 28 ms to render 640×256,
-        // drop to 320×256 (2× faster pixel blit) while audio plays smoothly off-thread.
+        // drop to 320×256 LoRes playfield + GPU hardware-sprite HIRES overlays!
         if (rMs > 28 && renderW > 320) {
           slowFrames++;
           if (slowFrames >= 3) {
             setRenderWidth(320);
+            if (sprCanvas && sprFb32) {
+              hwSpriteActive = true;
+              engine.setHardwareSpriteMode(true);
+            }
             slowFrames = 0;
           }
         } else {
@@ -9172,6 +9378,47 @@
         }
 
         if (hudVisible) updateHud();
+      }
+
+      function updateHardwareSprite() {
+        if (!hwSpriteActive || !sprCanvas || !sprFb32) return;
+        var sp = engine.getHardwareSprite();
+        if (!sp) {
+          if (sprShowing) {
+            sprCanvas.style.display = 'none';
+            sprShowing = false;
+            sprLastHx = -99999;
+          }
+          return;
+        }
+        if (sp.pixels !== sprLoadedPixels) {
+          sprLoadedPixels = sp.pixels;
+          var px = sp.pixels;
+          var pal = sp.pal;
+          var len = sp.w * sp.h;
+          for (var k = 0; k < len; k++) {
+            var ci = px[k];
+            sprFb32[k] = ci !== 0 ? pal[ci] : 0;
+          }
+          sprCtx.putImageData(sprImg, 0, 0);
+        }
+        if (!sprShowing) {
+          sprCanvas.style.display = 'block';
+          sprShowing = true;
+        }
+        if (sp.y !== sprLastY) {
+          sprLastY = sp.y;
+          sprCanvas.style.top = ((sp.y * 100) / 256) + '%';
+        }
+        var sw = stage ? stage.clientWidth : 640;
+        if (sp.hx !== sprLastHx || sw !== sprLastStageW) {
+          sprLastHx = sp.hx;
+          sprLastStageW = sw;
+          var tx = ((sp.hx * sw) / 640).toFixed(2) + 'px';
+          var tf = 'translate3d(' + tx + ',0,0)';
+          sprCanvas.style.webkitTransform = tf;
+          sprCanvas.style.transform = tf;
+        }
       }
 
       function startDemo() {
