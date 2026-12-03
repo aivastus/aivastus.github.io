@@ -291,13 +291,26 @@
     return SIN_LUT[(angle & SIN_MASK) + 512];
   }
 
-  /** Packs 8-bit `(r, g, b)` into little-endian Canvas2D `Uint32Array` (`0xAABBGGRR`). */
+  /** True on big-endian hosts (e.g. PowerPC AmigaOS 4 / MorphOS Wayfarer & OWB). */
+  var IS_BIG_ENDIAN =
+    (new Uint8Array(new Uint32Array([0x01020304]).buffer))[0] === 0x01;
+
+  /**
+   * Packs 8-bit `(r, g, b)` into native host-endian Canvas2D `Uint32Array` pixel
+   * (`0xAABBGGRR` on little-endian x86/ARM, `0xRRGGBBAA` on big-endian PowerPC).
+   */
   function packAbgr(r, g, b) {
+    if (IS_BIG_ENDIAN) {
+      return (((r & 0xFF) << 24) | ((g & 0xFF) << 16) | ((b & 0xFF) << 8) | 0xFF) >>> 0;
+    }
     return (0xFF000000 | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF)) >>> 0;
   }
 
-  /** Converts a `0xFFRRGGBB` (or `0x00RRGGBB`) word into little-endian `0xAABBGGRR`. */
+  /** Converts a `0xFFRRGGBB` (or `0x00RRGGBB`) word into native Canvas2D pixel order. */
   function xrgbToAbgr(xrgb) {
+    if (IS_BIG_ENDIAN) {
+      return (((xrgb & 0x00FFFFFF) << 8) | 0xFF) >>> 0;
+    }
     return (
       0xFF000000 |
       ((xrgb & 0xFF) << 16) |
@@ -306,10 +319,10 @@
     ) >>> 0;
   }
 
-  /** Extracts `(r, g, b)` components from a packed `0xAABBGGRR` pixel. */
-  function abgrR(c) { return c & 0xFF; }
-  function abgrG(c) { return (c >>> 8) & 0xFF; }
-  function abgrB(c) { return (c >>> 16) & 0xFF; }
+  /** Extracts `(r, g, b)` components from a packed native Canvas2D pixel. */
+  function abgrR(c) { return IS_BIG_ENDIAN ? ((c >>> 24) & 0xFF) : (c & 0xFF); }
+  function abgrG(c) { return IS_BIG_ENDIAN ? ((c >>> 16) & 0xFF) : ((c >>> 8) & 0xFF); }
+  function abgrB(c) { return IS_BIG_ENDIAN ? ((c >>> 8) & 0xFF) : ((c >>> 16) & 0xFF); }
 
   /** Signed integer truncating division matching 68020 `divs` / Zig `@divTrunc`. */
   function divTrunc(a, b) {
@@ -382,9 +395,9 @@
     }
     return pal;
   }
-    return { SIN_PERIOD: SIN_PERIOD, SIN_MASK: SIN_MASK, SIN_TABLE_LEN: SIN_TABLE_LEN, SIN_LUT: SIN_LUT, initFixedLut: initFixedLut, sinQ8: sinQ8, cosQ8: cosQ8, packAbgr: packAbgr, xrgbToAbgr: xrgbToAbgr, abgrR: abgrR, abgrG: abgrG, abgrB: abgrB, divTrunc: divTrunc, clamp: clamp, isqrt: isqrt, readU16LE: readU16LE, readI16LE: readI16LE, readU32LE: readU32LE, readI32LE: readI32LE, readU16BE: readU16BE, readI16BE: readI16BE, readU32BE: readU32BE, readAbgrPalette: readAbgrPalette };
+    return { SIN_PERIOD: SIN_PERIOD, SIN_MASK: SIN_MASK, SIN_TABLE_LEN: SIN_TABLE_LEN, SIN_LUT: SIN_LUT, initFixedLut: initFixedLut, sinQ8: sinQ8, cosQ8: cosQ8, IS_BIG_ENDIAN: IS_BIG_ENDIAN, packAbgr: packAbgr, xrgbToAbgr: xrgbToAbgr, abgrR: abgrR, abgrG: abgrG, abgrB: abgrB, divTrunc: divTrunc, clamp: clamp, isqrt: isqrt, readU16LE: readU16LE, readI16LE: readI16LE, readU32LE: readU32LE, readI32LE: readI32LE, readU16BE: readU16BE, readI16BE: readI16BE, readU32BE: readU32BE, readAbgrPalette: readAbgrPalette };
   })();
-  var SIN_PERIOD = __mod0.SIN_PERIOD, SIN_MASK = __mod0.SIN_MASK, SIN_TABLE_LEN = __mod0.SIN_TABLE_LEN, SIN_LUT = __mod0.SIN_LUT, initFixedLut = __mod0.initFixedLut, sinQ8 = __mod0.sinQ8, cosQ8 = __mod0.cosQ8, packAbgr = __mod0.packAbgr, xrgbToAbgr = __mod0.xrgbToAbgr, abgrR = __mod0.abgrR, abgrG = __mod0.abgrG, abgrB = __mod0.abgrB, divTrunc = __mod0.divTrunc, clamp = __mod0.clamp, isqrt = __mod0.isqrt, readU16LE = __mod0.readU16LE, readI16LE = __mod0.readI16LE, readU32LE = __mod0.readU32LE, readI32LE = __mod0.readI32LE, readU16BE = __mod0.readU16BE, readI16BE = __mod0.readI16BE, readU32BE = __mod0.readU32BE, readAbgrPalette = __mod0.readAbgrPalette;
+  var SIN_PERIOD = __mod0.SIN_PERIOD, SIN_MASK = __mod0.SIN_MASK, SIN_TABLE_LEN = __mod0.SIN_TABLE_LEN, SIN_LUT = __mod0.SIN_LUT, initFixedLut = __mod0.initFixedLut, sinQ8 = __mod0.sinQ8, cosQ8 = __mod0.cosQ8, IS_BIG_ENDIAN = __mod0.IS_BIG_ENDIAN, packAbgr = __mod0.packAbgr, xrgbToAbgr = __mod0.xrgbToAbgr, abgrR = __mod0.abgrR, abgrG = __mod0.abgrG, abgrB = __mod0.abgrB, divTrunc = __mod0.divTrunc, clamp = __mod0.clamp, isqrt = __mod0.isqrt, readU16LE = __mod0.readU16LE, readI16LE = __mod0.readI16LE, readU32LE = __mod0.readU32LE, readI32LE = __mod0.readI32LE, readU16BE = __mod0.readU16BE, readI16BE = __mod0.readI16BE, readU32BE = __mod0.readU32BE, readAbgrPalette = __mod0.readAbgrPalette;
 
   /* ==========================================================================
    * MODULE: web/js/assets.js
@@ -1487,9 +1500,9 @@
   function blendAbgrToRgb(fromAbgr, toRgb, alpha128) {
     var a = alpha128 > 128 ? 128 : alpha128;
     var inv = 128 - a;
-    var r0 = fromAbgr & 0xFF;
-    var g0 = (fromAbgr >>> 8) & 0xFF;
-    var b0 = (fromAbgr >>> 16) & 0xFF;
+    var r0 = abgrR(fromAbgr);
+    var g0 = abgrG(fromAbgr);
+    var b0 = abgrB(fromAbgr);
     var r1 = (toRgb >>> 16) & 0xFF;
     var g1 = (toRgb >>> 8) & 0xFF;
     var b1 = toRgb & 0xFF;
@@ -4032,9 +4045,9 @@
   function fadeFromWhiteAbgr(targetAbgr, step) {
     if (step >= 16) return targetAbgr;
     var inv = 16 - step;
-    var r = (255 * inv + (targetAbgr & 0xFF) * step) >>> 4;
-    var g = (255 * inv + ((targetAbgr >>> 8) & 0xFF) * step) >>> 4;
-    var b = (255 * inv + ((targetAbgr >>> 16) & 0xFF) * step) >>> 4;
+    var r = (255 * inv + abgrR(targetAbgr) * step) >>> 4;
+    var g = (255 * inv + abgrG(targetAbgr) * step) >>> 4;
+    var b = (255 * inv + abgrB(targetAbgr) * step) >>> 4;
     return packAbgr(r, g, b);
   }
 
@@ -5102,7 +5115,7 @@
   var MAX_ROOM_VERTS = 256;
   var MAX_ROOM_QUADS = 256;
   var MAX_NODES_WORDS = 256; // 512 bytes covers all lamp nodes + 40 verts
-  var BLACK_ABGR = 0xFF000000;
+  var BLACK_ABGR = packAbgr(0, 0, 0);
 
   /** Exact 3 scenes from `10c_part @ 0x034e`, `0x039e`, and `0x0422`. */
   var SCENES = [
@@ -6185,7 +6198,7 @@
   var SEED_A5 = 0xE803FE23 >>> 0;
   var SEED_A6 = 0x03021731 >>> 0;
 
-  var BLACK_ABGR = 0xFF000000;
+  var BLACK_ABGR = packAbgr(0, 0, 0);
   var SPR_COL1 = packAbgr(0xEE, 0xEE, 0xEE);
   var SPR_COL2 = packAbgr(0x88, 0x88, 0x88);
 
@@ -6584,7 +6597,7 @@
   var MAX_CONTOURS = 4;
   var MAX_PTS = 24;
   var MAX_SLOTS = 16;
-  var BLACK_ABGR = 0xFF000000;
+  var BLACK_ABGR = packAbgr(0, 0, 0);
 
   function sByte(byteOff) {
     return sinQ8((byteOff & 0x0FFF) >> 1);
@@ -7008,7 +7021,7 @@
   var SRC_W = 320;
   var HIRES_W = 640;
   var SRC_H = 256;
-  var BLACK_ABGR = 0xFF000000;
+  var BLACK_ABGR = packAbgr(0, 0, 0);
   var ALPHA = 'abcdefghijklmnopqrstuvwxyz.7';
 
   /** Exact edge selection table from `15_part @ 0x02b0..0x02df`. */
@@ -8308,6 +8321,7 @@
 
 
 
+
   var _G = typeof globalThis !== 'undefined'
     ? globalThis
     : (typeof window !== 'undefined' ? window : self);
@@ -8318,6 +8332,7 @@
 
   var CANVAS_W = 640;
   var CANVAS_H = 256;
+  var BLACK_PIXEL = packAbgr(0, 0, 0);
   var START_PAUSE_MS = 5000;
   var CURSOR_IDLE_HIDE_MS = 350;
 
@@ -8464,7 +8479,7 @@
     var ctx2d = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
     var imgData = ctx2d.createImageData(renderW, renderH);
     var fb32 = new Uint32Array(imgData.data.buffer);
-    fb32.fill(0xFF000000);
+    fb32.fill(BLACK_PIXEL);
     ctx2d.putImageData(imgData, 0, 0);
 
     function setRenderWidth(newW) {
@@ -8793,7 +8808,7 @@
         starting = true;
 
         overlay.classList.add('hidden');
-        fb32.fill(0xFF000000);
+        fb32.fill(BLACK_PIXEL);
         presentFrame();
         hideCursorNow();
 
