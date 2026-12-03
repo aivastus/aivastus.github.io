@@ -154,6 +154,9 @@
     if (typeof Math.trunc !== 'function') {
       Math.trunc = function (x) { return x < 0 ? Math.ceil(x) : Math.floor(x); };
     }
+    if (typeof Math.hypot !== 'function') {
+      Math.hypot = function (a, b) { return Math.sqrt(a * a + b * b); };
+    }
     if (typeof Math.imul !== 'function') {
       Math.imul = function (a, b) {
         var ah = (a >>> 16) & 0xFFFF;
@@ -3812,7 +3815,7 @@
         var e = this.emittersRot[i];
         var dxF = (e.x * scB) >> 8;
         var dyF = (e.y * scB) >> 8;
-        var lenXy = Math.hypot(dxF, dyF);
+        var lenXy = Math.sqrt(dxF * dxF + dyF * dyF);
         if (lenXy < 2.0) continue;
 
         var px = cxB + dxF;
@@ -3837,9 +3840,9 @@
         var q1yW = q0y + (q1y - q0y) * flare;
 
         var r0x = q0xW - bx0, r0y = q0yW - by0;
-        var r0Len = Math.max(1.0, Math.hypot(r0x, r0y));
+        var r0Len = Math.max(1.0, Math.sqrt(r0x * r0x + r0y * r0y));
         var r1x = q1xW - bx1, r1y = q1yW - by1;
-        var r1Len = Math.max(1.0, Math.hypot(r1x, r1y));
+        var r1Len = Math.max(1.0, Math.sqrt(r1x * r1x + r1y * r1y));
 
         var farDist = 520.0;
         var fx0 = bx0 + (r0x / r0Len) * farDist;
@@ -3864,7 +3867,7 @@
         var cosTilt = Math.max(0.12, -e.z / 150.0);
         var rMin = rMaj * cosTilt;
 
-        var lenXy = Math.hypot(dxF, dyF);
+        var lenXy = Math.sqrt(dxF * dxF + dyF * dyF);
         var ux = lenXy > 0.001 ? dxF / lenXy : 1.0;
         var uy = lenXy > 0.001 ? dyF / lenXy : 0.0;
 
@@ -3910,6 +3913,19 @@
           var portal = portalMask[rowBase + x];
           canvas[rowBase + x] = pal64[(bg << 4) | (inSphere << 3) | (beams << 1) | portal];
         }
+      }
+
+      if (width === SRC_W && height === SRC_H) {
+        outFb.set(canvas);
+        return;
+      }
+      if (width === 640 && height === SRC_H) {
+        for (var i = 0, d = 0; i < SRC_W * SRC_H; i++, d += 2) {
+          var px = canvas[i];
+          outFb[d] = px;
+          outFb[d + 1] = px;
+        }
+        return;
       }
 
       var stepX = ((SRC_W << 16) / (width || 1)) >>> 0;
