@@ -7504,7 +7504,74 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
 
     startBtn.disabled = false;
 
-    if (fsBtn && !root.requestFullscreen) {
+    const reqFsFn = root.requestFullscreen || root.webkitRequestFullscreen || null;
+
+    // iPhone Safari does not expose `Element.requestFullscreen()` on `<div>`/`<canvas>`,
+    // only `HTMLVideoElement.webkitEnterFullscreen()`. Pre-arm a muted 4:3 (`640×480`)
+    // offscreen mirror canvas + `<video>` stream so `START` can trigger native iOS
+    // fullscreen synchronously inside the tap gesture without distorting 2.5:1 pixels.
+    let iosMirrorCanvas = null;
+    let iosMirrorCtx = null;
+    let iosVideo = null;
+    if (!reqFsFn && typeof HTMLVideoElement !== 'undefined' &&
+        typeof HTMLVideoElement.prototype.webkitEnterFullscreen === 'function' &&
+        typeof canvas.captureStream === 'function') {
+      try {
+        iosMirrorCanvas = document.createElement('canvas');
+        iosMirrorCanvas.width = 640;
+        iosMirrorCanvas.height = 480;
+        iosMirrorCtx = iosMirrorCanvas.getContext('2d', { alpha: false });
+        iosMirrorCtx.imageSmoothingEnabled = false;
+        iosMirrorCtx.fillStyle = '#000';
+        iosMirrorCtx.fillRect(0, 0, 640, 480);
+
+        iosVideo = document.createElement('video');
+        iosVideo.muted = true;
+        iosVideo.playsInline = true;
+        iosVideo.setAttribute('playsinline', '');
+        iosVideo.setAttribute('webkit-playsinline', '');
+        iosVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:0;';
+        iosVideo.srcObject = iosMirrorCanvas.captureStream(50);
+        document.body.appendChild(iosVideo);
+        iosVideo.play().catch(() => {});
+      } catch (_) {
+        iosMirrorCanvas = null;
+        iosMirrorCtx = null;
+        iosVideo = null;
+      }
+    }
+
+    function presentFrame() {
+      ctx2d.putImageData(imgData, 0, 0);
+      if (iosMirrorCtx) {
+        iosMirrorCtx.imageSmoothingEnabled = false;
+        iosMirrorCtx.drawImage(canvas, 0, 0, 640, 480);
+      }
+    }
+
+    function enterBestFullscreen() {
+      if (reqFsFn) {
+        try {
+          const res = reqFsFn.call(root);
+          if (res && typeof res.catch === 'function') res.catch(() => {});
+        } catch (_) {}
+        return;
+      }
+      if (iosVideo && typeof iosVideo.webkitEnterFullscreen === 'function') {
+        try {
+          if (iosVideo.paused) iosVideo.play().catch(() => {});
+          if (iosVideo.readyState >= 1) {
+            iosVideo.webkitEnterFullscreen();
+          } else {
+            iosVideo.addEventListener('loadedmetadata', () => {
+              try { iosVideo.webkitEnterFullscreen(); } catch (_) {}
+            }, { once: true });
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (fsBtn && !reqFsFn && !iosVideo) {
       fsBtn.style.display = 'none';
     }
 
@@ -7581,7 +7648,7 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       const { pos, row } = engine.jumpToStage(id);
       if (started) audio.seek(pos, row);
       engine.render(fb32, CANVAS_W, CANVAS_H);
-      ctx2d.putImageData(imgData, 0, 0);
+      presentFrame();
       updateHud();
     }
 
@@ -7612,10 +7679,17 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
     }
 
     function toggleFullscreen() {
-      if (!document.fullscreenElement) {
-        (root.requestFullscreen ? root.requestFullscreen() : Promise.resolve()).catch(() => {});
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (!fsEl) {
+        enterBestFullscreen();
       } else {
-        document.exitFullscreen().catch(() => {});
+        const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exitFn) {
+          try {
+            const res = exitFn.call(document);
+            if (res && typeof res.catch === 'function') res.catch(() => {});
+          } catch (_) {}
+        }
       }
     }
 
@@ -7635,7 +7709,7 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
         vblQueue.length = 0;
 
         engine.render(fb32, CANVAS_W, CANVAS_H);
-        ctx2d.putImageData(imgData, 0, 0);
+        presentFrame();
         if (hudVisible) updateHud();
       }
     }
@@ -7644,17 +7718,21 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       if (starting || started) return;
       starting = true;
 
-      // Immediately drop to pure black & hide cursor on press
+      // Immediately drop to pure black & hide cursor on press.
+      // Kick off Web Audio unlock AND fullscreen synchronously in the SAME tap
+      // gesture before awaiting anything so neither iOS Safari nor Chrome rejects them.
       overlay.classList.add('hidden');
       fb32.fill(0xFF000000);
-      ctx2d.putImageData(imgData, 0, 0);
+      presentFrame();
       hideCursorNow();
 
-      // Initialize & attach Web Audio in silent paused mode synchronously inside the
-      // user gesture so iOS Safari never re-suspends audio during the 5s black pause.
+      const t0 = performance.now();
+      vblQueue.length = 0;
+      const audioInitPromise = audio.start(0, 0, true);
+      enterBestFullscreen();
+
       try {
-        vblQueue.length = 0;
-        await audio.start(0, 0, true);
+        await audioInitPromise;
       } catch (err) {
         starting = false;
         overlay.classList.remove('hidden');
@@ -7667,13 +7745,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       requestWakeLock();
 
       // Exact 5-second black pause before demo begins
-      await new Promise((resolve) => setTimeout(resolve, START_PAUSE_MS));
+      const waitMs = Math.max(0, START_PAUSE_MS - (performance.now() - t0));
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
 
       vblQueue.length = 0;
       audio.setPaused(false);
       started = true;
       engine.render(fb32, CANVAS_W, CANVAS_H);
-      ctx2d.putImageData(imgData, 0, 0);
+      presentFrame();
       if (hudVisible) updateHud();
       if (!rafId) rafId = requestAnimationFrame(renderLoop);
     }
