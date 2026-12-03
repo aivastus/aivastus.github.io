@@ -7549,29 +7549,35 @@
       if (startPaused === undefined) startPaused = false;
 
       var self = this;
-      return this.unlock().then(function () {
-        self.paused = !!startPaused;
+      var unlockPromise = this.unlock();
+      this.paused = !!startPaused;
 
-        if (self.mode !== 'idle') {
-          self.seek(pos, row);
-          self.setPaused(self.paused);
-          return;
+      if (this.mode !== 'idle') {
+        this.seek(pos, row);
+        this.setPaused(this.paused);
+        return unlockPromise;
+      }
+
+      // Legacy / file:// path (including iOS 9 Safari): attach ScriptProcessorNode
+      // SYNCHRONOUSLY inside the user tap gesture (not deferred into `.then()`),
+      // which is required for iOS 9 WebKit to keep Web Audio unmuted and running.
+      if (!this.ctx || !this.ctx.audioWorklet || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+        if (this.ctx) {
+          this._initScriptProcessor(pos, row);
+          this.mode = 'script';
         }
+        return unlockPromise;
+      }
 
-        // Prefer dedicated-thread AudioWorklet when available (modern HTTPS / localhost)
-        if (self.ctx.audioWorklet && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
-          return self._initWorklet(pos, row, self.paused).then(function () {
-            self.mode = 'worklet';
-          }, function (err) {
-            console.warn('[Nexus7] AudioWorklet unavailable, falling back to ScriptProcessorNode:', err);
-            self._initScriptProcessor(pos, row);
-            self.mode = 'script';
-          });
-        }
-
-        // Fallback for file:// origins and legacy browsers (including iOS 9 Safari)
-        self._initScriptProcessor(pos, row);
-        self.mode = 'script';
+      // Modern path: dedicated-thread AudioWorklet (HTTPS / localhost)
+      return unlockPromise.then(function () {
+        return self._initWorklet(pos, row, self.paused).then(function () {
+          self.mode = 'worklet';
+        }, function (err) {
+          console.warn('[Nexus7] AudioWorklet unavailable, falling back to ScriptProcessorNode:', err);
+          self._initScriptProcessor(pos, row);
+          self.mode = 'script';
+        });
       });
     }
 
@@ -7616,10 +7622,11 @@
       player.seek(pos, row);
       this.fallbackPlayer = player;
 
-      // 2048-frame buffer (~46 ms at 44.1 kHz, ~2 VBLs per callback) gives smooth
-      // crackle-free playback even on older dual-core mobile CPUs like iPad 2 / iOS 9.
+      // 4096-frame buffer (~93 ms at 44.1 kHz) with 1 input channel avoids the
+      // iOS 9 WebKit 0-input ScriptProcessor stall and prevents audio underruns
+      // on older mobile CPUs (e.g. iPad 2 A5).
       var createProc = this.ctx.createScriptProcessor || this.ctx.createJavaScriptNode;
-      var node = createProc.call(this.ctx, 2048, 0, 2);
+      var node = createProc.call(this.ctx, 4096, 1, 2);
       node.onaudioprocess = function (ev) {
         var outL = ev.outputBuffer.getChannelData(0);
         var outR = ev.outputBuffer.getChannelData(1);
@@ -7867,13 +7874,24 @@
       window.addEventListener('orientationchange', fitLegacyStage);
     }
 
-    canvas.width = CANVAS_W;
-    canvas.height = CANVAS_H;
+    var renderW = CANVAS_W;
+    var renderH = CANVAS_H;
+    canvas.width = renderW;
+    canvas.height = renderH;
     var ctx2d = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
-    var imgData = ctx2d.createImageData(CANVAS_W, CANVAS_H);
+    var imgData = ctx2d.createImageData(renderW, renderH);
     var fb32 = new Uint32Array(imgData.data.buffer);
     fb32.fill(0xFF000000);
     ctx2d.putImageData(imgData, 0, 0);
+
+    function setRenderWidth(newW) {
+      if (renderW === newW) return;
+      renderW = newW;
+      canvas.width = renderW;
+      canvas.height = renderH;
+      imgData = ctx2d.createImageData(renderW, renderH);
+      fb32 = new Uint32Array(imgData.data.buffer);
+    }
 
     // Populate 18-stage jump selector (hidden behind `H`)
     selectEl.innerHTML = '';
@@ -8045,7 +8063,7 @@
         vblQueue.length = 0;
         var target = engine.jumpToStage(id);
         if (started) audio.seek(target.pos, target.row);
-        engine.render(fb32, CANVAS_W, CANVAS_H);
+        engine.render(fb32, renderW, renderH);
         presentFrame();
         updateHud();
       }
@@ -8092,6 +8110,10 @@
         }
       }
 
+      var slowFrames = 0;
+      var renderStride = 1;
+      var renderFrameCtr = 0;
+
       function renderLoop() {
         rafId = requestAnimationFrame(renderLoop);
         if (!started || engine.paused) return;
@@ -8107,8 +8129,32 @@
           }
           vblQueue.length = 0;
 
-          engine.render(fb32, CANVAS_W, CANVAS_H);
+          renderFrameCtr++;
+          if ((renderFrameCtr % renderStride) !== 0) return;
+
+          var r0 = nowMs();
+          engine.render(fb32, renderW, renderH);
           presentFrame();
+          var rMs = nowMs() - r0;
+
+          // Adaptive low-CPU guard (never triggers on modern devices where rMs < 3 ms):
+          // if a slow legacy CPU (e.g. 2011 iPad 2 A5) takes > 30 ms to render 640×256,
+          // drop to 320×256 and 25 Hz cadence so ScriptProcessorNode audio never starves.
+          if (rMs > 30) {
+            slowFrames++;
+            if (slowFrames >= 3) {
+              if (renderW > 320) {
+                setRenderWidth(320);
+                slowFrames = 0;
+              } else if (renderStride < 2) {
+                renderStride = 2;
+                slowFrames = 0;
+              }
+            }
+          } else {
+            slowFrames = 0;
+          }
+
           if (hudVisible) updateHud();
         }
       }
@@ -8134,7 +8180,7 @@
             vblQueue.length = 0;
             audio.setPaused(false);
             started = true;
-            engine.render(fb32, CANVAS_W, CANVAS_H);
+            engine.render(fb32, renderW, renderH);
             presentFrame();
             if (hudVisible) updateHud();
             if (!rafId) rafId = requestAnimationFrame(renderLoop);
