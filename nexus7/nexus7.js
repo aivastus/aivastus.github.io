@@ -8,11 +8,12 @@
  *
  * Layout:
  *   1. Top of file: Embedded gzip-9 Base64 pack of all 56 extracted AGA assets
- *      (`globalThis.__NEXUS7_ASSET_PAK__`) so the browser caches assets first.
+ *      (`__NEXUS7_ASSET_PAK__`) so the browser caches assets first.
  *   2. Engine & UI: Complete 4-channel Paula ProTracker player (`ModPlayer`),
- *      inline-Blob `AudioWorkletProcessor` (with `ScriptProcessorNode` fallback),
- *      all 14 reverse-engineered AGA demo parts (18 stages), and 4:3 pixel-crisp
- *      Canvas2D player with minimal toggleable HUD.
+ *      inline-Blob `AudioWorkletProcessor` (with `ScriptProcessorNode` fallback
+ *      back to iOS 9 Safari), pure-JS RFC 1951/1952 `gunzip` fallback, all 14
+ *      reverse-engineered AGA demo parts (18 stages), and 4:3 pixel-crisp
+ *      Canvas2D player.
  *
  * Usage:
  *   Drop `<script src="nexus7-demo.js"></script>` into any HTML page (or open
@@ -25,9 +26,10 @@
  * All 56 extracted Nexus 7 Amiga AGA assets (2,277,113 bytes raw,
  * 823,738 bytes gzip-9, 1,098,320 bytes Base64) are placed at the
  * top of this file so the browser downloads & caches them immediately before
- * parsing the engine, then unpacks them via native `DecompressionStream('gzip')`.
+ * parsing the engine, then unpacks them via native `DecompressionStream('gzip')`
+ * (or the built-in pure-JS RFC 1951/1952 gunzip fallback on iOS 9–16.3 Safari).
  */
-globalThis.__NEXUS7_ASSET_PAK__ = {
+(typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : self)).__NEXUS7_ASSET_PAK__ = {
   version: 1,
   compression: 'gzip',
   totalRawBytes: 2277113,
@@ -95,24 +97,33 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
 /* ============================================================================
  * PART 2: PURE JAVASCRIPT ENGINE, MOD PLAYER, AUDIO DRIVER, & BROWSER RUNTIME
  * ============================================================================ */
-(() => {
+(function () {
   'use strict';
+  var __root = typeof globalThis !== 'undefined'
+    ? globalThis
+    : (typeof window !== 'undefined' ? window : self);
 
   /* ==========================================================================
    * MODULE: web/js/assets.js
    * ========================================================================== */
-  const { ASSET_MANIFEST, unpackEmbeddedAssets, loadAllAssets } = (() => {
+  var __mod0 = (function () {
   /**
    * Nexus 7 — Dual-Mode Asset Loader (Dev Fetch & Single-File Embedded Gzip Pack)
    *
    * In modular dev mode (`web/index.html`), fetches all 56 extracted binary assets
-   * from `../assets/` in parallel.
+   * from `../assets/` in parallel (using `fetch` or `XMLHttpRequest` on legacy
+   * browsers like iOS 9 Safari).
    *
-   * In single-file bundle mode (`work/nexus7-demo.js`), the gzip-compressed binary
-   * pack is placed at the VERY TOP of the JS file (`globalThis.__NEXUS7_ASSET_PAK__`)
-   * so the browser caches it first and immediately decompresses it in parallel via
-   * the native `DecompressionStream('gzip')` API with zero external libraries.
+   * In single-file bundle mode (`nexus7.js`), the gzip-compressed binary pack is
+   * placed at the VERY TOP of the JS file (`__NEXUS7_ASSET_PAK__`) so the browser
+   * caches it first and immediately decompresses it via native
+   * `DecompressionStream('gzip')` (modern browsers) or a tiny built-in pure-JS
+   * RFC 1951/1952 DEFLATE/gzip decoder (iOS 9–16.3 Safari & legacy engines).
    */
+
+  var _G = typeof globalThis !== 'undefined'
+    ? globalThis
+    : (typeof window !== 'undefined' ? window : self);
 
   const ASSET_MANIFEST = [
     'nexus7.mod',
@@ -174,40 +185,240 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
   ];
 
   /**
-   * Decodes a Base64 string into a `Uint8Array` (works in both browser and Node.js).
+   * Decodes a Base64 string into a `Uint8Array` (works in browsers back to iOS 9 & Node.js).
    * @param {string} b64
    * @returns {Uint8Array}
    */
   function base64ToBytes(b64) {
     if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
-      const buf = Buffer.from(b64, 'base64');
+      var buf = Buffer.from(b64, 'base64');
       return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
     }
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) {
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) {
       out[i] = bin.charCodeAt(i);
     }
     return out;
   }
 
+  /* ----------------------------------------------------------------------------
+   * Pure-JS RFC 1951/1952 `gunzip` Fallback (Zero Dependencies, iOS 9 Safe)
+   * Used only when native `DecompressionStream('gzip')` is unavailable.
+   * ---------------------------------------------------------------------------- */
+  var CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  var LEN_BASE = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+    35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+  ];
+  var LEN_EXTRA = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+    3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+  ];
+  var DIST_BASE = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+    257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+    8193, 12289, 16385, 24577,
+  ];
+  var DIST_EXTRA = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+    7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+  ];
+
+  function buildHuffTable(lengths, count) {
+    var blCount = new Uint16Array(16);
+    var maxLen = 0;
+    for (var i = 0; i < count; i++) {
+      var l = lengths[i];
+      if (l > 0) {
+        blCount[l]++;
+        if (l > maxLen) maxLen = l;
+      }
+    }
+    var nextCode = new Uint16Array(16);
+    var code = 0;
+    for (var bits = 1; bits <= maxLen; bits++) {
+      code = (code + blCount[bits - 1]) << 1;
+      nextCode[bits] = code;
+    }
+    var tableSize = 1 << maxLen;
+    var syms = new Uint16Array(tableSize);
+    var lens = new Uint8Array(tableSize);
+    for (var s = 0; s < count; s++) {
+      var len = lengths[s];
+      if (len === 0) continue;
+      var c = nextCode[len]++;
+      // Reverse `len` bits for LSB-first DEFLATE lookup
+      var rev = 0;
+      for (var b = 0; b < len; b++) {
+        rev = (rev << 1) | ((c >>> b) & 1);
+      }
+      var step = 1 << len;
+      for (var idx = rev; idx < tableSize; idx += step) {
+        syms[idx] = s;
+        lens[idx] = len;
+      }
+    }
+    return { syms: syms, lens: lens, mask: tableSize - 1, maxLen: maxLen };
+  }
+
+  var FIXED_LIT_TBL = null;
+  var FIXED_DIST_TBL = null;
+
+  function initFixedHuff() {
+    if (FIXED_LIT_TBL) return;
+    var litLen = new Uint8Array(288);
+    var i;
+    for (i = 0; i <= 143; i++) litLen[i] = 8;
+    for (i = 144; i <= 255; i++) litLen[i] = 9;
+    for (i = 256; i <= 279; i++) litLen[i] = 7;
+    for (i = 280; i <= 287; i++) litLen[i] = 8;
+    FIXED_LIT_TBL = buildHuffTable(litLen, 288);
+
+    var distLen = new Uint8Array(32);
+    for (i = 0; i < 32; i++) distLen[i] = 5;
+    FIXED_DIST_TBL = buildHuffTable(distLen, 32);
+  }
+
   /**
-   * Decompresses a gzip `Uint8Array` using native browser `DecompressionStream('gzip')`
-   * (or Node's built-in `zlib` when running headless verification scripts).
+   * Pure-JS RFC 1951/1952 gzip decompressor (zero external dependencies, iOS 9 safe).
+   * @param {Uint8Array} gz
+   * @returns {Uint8Array}
+   */
+  function gunzipBytesSync(gz) {
+    var len = gz.length;
+    if (len < 18 || gz[0] !== 0x1F || gz[1] !== 0x8B || gz[2] !== 8) {
+      throw new Error('Invalid gzip header');
+    }
+    var flg = gz[3];
+    var pos = 10;
+    if (flg & 4) pos += 2 + (gz[pos] | (gz[pos + 1] << 8));
+    if (flg & 8) while (pos < len && gz[pos++] !== 0) {}
+    if (flg & 16) while (pos < len && gz[pos++] !== 0) {}
+    if (flg & 2) pos += 2;
+
+    var isize = (gz[len - 4] | (gz[len - 3] << 8) | (gz[len - 2] << 16) | (gz[len - 1] << 24)) >>> 0;
+    var out = new Uint8Array(isize > 0 ? isize : 65536);
+    var outPos = 0;
+
+    var bitBuf = 0;
+    var bitCnt = 0;
+    function readBits(n) {
+      while (bitCnt < n) {
+        bitBuf |= gz[pos++] << bitCnt;
+        bitCnt += 8;
+      }
+      var v = bitBuf & ((1 << n) - 1);
+      bitBuf >>>= n;
+      bitCnt -= n;
+      return v;
+    }
+    function decodeSym(tbl) {
+      while (bitCnt < tbl.maxLen && pos < len) {
+        bitBuf |= gz[pos++] << bitCnt;
+        bitCnt += 8;
+      }
+      var idx = bitBuf & tbl.mask;
+      var l = tbl.lens[idx];
+      bitBuf >>>= l;
+      bitCnt -= l;
+      return tbl.syms[idx];
+    }
+
+    var bfinal = 0;
+    while (!bfinal) {
+      bfinal = readBits(1);
+      var btype = readBits(2);
+      if (btype === 0) {
+        bitBuf = 0;
+        bitCnt = 0;
+        var blockLen = gz[pos] | (gz[pos + 1] << 8);
+        pos += 4;
+        out.set(gz.subarray(pos, pos + blockLen), outPos);
+        pos += blockLen;
+        outPos += blockLen;
+      } else if (btype === 1 || btype === 2) {
+        var litTbl, distTbl;
+        if (btype === 1) {
+          initFixedHuff();
+          litTbl = FIXED_LIT_TBL;
+          distTbl = FIXED_DIST_TBL;
+        } else {
+          var hlit = readBits(5) + 257;
+          var hdist = readBits(5) + 1;
+          var hclen = readBits(4) + 4;
+          var clLens = new Uint8Array(19);
+          for (var ci = 0; ci < hclen; ci++) clLens[CL_ORDER[ci]] = readBits(3);
+          var clTbl = buildHuffTable(clLens, 19);
+
+          var totalCodes = hlit + hdist;
+          var allLens = new Uint8Array(totalCodes);
+          var ai = 0;
+          while (ai < totalCodes) {
+            var sym = decodeSym(clTbl);
+            if (sym < 16) {
+              allLens[ai++] = sym;
+            } else {
+              var rep = 0;
+              var val = 0;
+              if (sym === 16) {
+                rep = readBits(2) + 3;
+                val = allLens[ai - 1];
+              } else if (sym === 17) {
+                rep = readBits(3) + 3;
+              } else {
+                rep = readBits(7) + 11;
+              }
+              while (rep-- > 0) allLens[ai++] = val;
+            }
+          }
+          litTbl = buildHuffTable(allLens, hlit);
+          distTbl = buildHuffTable(allLens.subarray(hlit), hdist);
+        }
+
+        while (true) {
+          var s = decodeSym(litTbl);
+          if (s < 256) {
+            out[outPos++] = s;
+          } else if (s === 256) {
+            break;
+          } else {
+            var lIdx = s - 257;
+            var copyLen = LEN_BASE[lIdx] + readBits(LEN_EXTRA[lIdx]);
+            var dSym = decodeSym(distTbl);
+            var dist = DIST_BASE[dSym] + readBits(DIST_EXTRA[dSym]);
+            var srcIdx = outPos - dist;
+            while (copyLen-- > 0) {
+              out[outPos++] = out[srcIdx++];
+            }
+          }
+        }
+      } else {
+        throw new Error('Invalid DEFLATE block type: ' + btype);
+      }
+    }
+
+    return outPos === out.length ? out : out.subarray(0, outPos);
+  }
+
+  /**
+   * Decompresses a gzip `Uint8Array` using native `DecompressionStream('gzip')`
+   * when available, automatically falling back to pure-JS `gunzipBytesSync()`
+   * (for iOS 9–16.3 Safari & legacy browsers).
    * @param {Uint8Array} gzBytes
    * @returns {Promise<Uint8Array>}
    */
-  async function gunzipBytes(gzBytes) {
-    if (typeof DecompressionStream !== 'undefined') {
-      const ds = new DecompressionStream('gzip');
-      const stream = new Blob([gzBytes]).stream().pipeThrough(ds);
-      const buf = await new Response(stream).arrayBuffer();
-      return new Uint8Array(buf);
+  function gunzipBytes(gzBytes) {
+    if (typeof DecompressionStream !== 'undefined' && typeof Response !== 'undefined' && typeof Blob !== 'undefined') {
+      try {
+        var ds = new DecompressionStream('gzip');
+        var stream = new Blob([gzBytes]).stream().pipeThrough(ds);
+        return new Response(stream).arrayBuffer().then(function (buf) {
+          return new Uint8Array(buf);
+        });
+      } catch (_) {}
     }
-    // Fallback for Node.js environments without global DecompressionStream
-    const zlib = await import('node:zlib');
-    const buf = zlib.gunzipSync(gzBytes);
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    return Promise.resolve(gunzipBytesSync(gzBytes));
   }
 
   /**
@@ -216,61 +427,89 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
    * @param {(done: number, total: number) => void} [onProgress]
    * @returns {Promise<Record<string, Uint8Array>>}
    */
-  async function unpackEmbeddedAssets(pak, onProgress) {
+  function unpackEmbeddedAssets(pak, onProgress) {
     if (onProgress) onProgress(0, pak.entries.length);
-    const gz = base64ToBytes(pak.gzipBase64);
-    const raw = await gunzipBytes(gz);
-    /** @type {Record<string, Uint8Array>} */
-    const assets = Object.create(null);
-    let offset = 0;
-    for (let i = 0; i < pak.entries.length; i++) {
-      const [name, size] = pak.entries[i];
-      assets[name] = raw.subarray(offset, offset + size);
-      offset += size;
+    var gz = base64ToBytes(pak.gzipBase64);
+    return gunzipBytes(gz).then(function (raw) {
+      /** @type {Record<string, Uint8Array>} */
+      var assets = Object.create(null);
+      var offset = 0;
+      for (var i = 0; i < pak.entries.length; i++) {
+        var entry = pak.entries[i];
+        var name = entry[0];
+        var size = entry[1];
+        assets[name] = raw.subarray(offset, offset + size);
+        offset += size;
+      }
+      if (onProgress) onProgress(pak.entries.length, pak.entries.length);
+      return assets;
+    });
+  }
+
+  function fetchBinary(url) {
+    if (typeof fetch === 'function') {
+      return fetch(url).then(function (resp) {
+        if (!resp.ok) throw new Error('Failed to fetch ' + url + ': HTTP ' + resp.status);
+        return resp.arrayBuffer();
+      }).then(function (ab) {
+        return new Uint8Array(ab);
+      });
     }
-    if (onProgress) onProgress(pak.entries.length, pak.entries.length);
-    return assets;
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.responseType = 'arraybuffer';
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(new Uint8Array(xhr.response));
+        } else {
+          reject(new Error('Failed to fetch ' + url + ': HTTP ' + xhr.status));
+        }
+      };
+      xhr.onerror = function () { reject(new Error('Network error fetching ' + url)); };
+      xhr.send();
+    });
   }
 
   /**
    * Loads all 56 Nexus 7 binary assets — automatically choosing the embedded
-   * top-of-file gzip pack when bundled, or parallel `fetch()` in modular dev mode.
+   * top-of-file gzip pack when bundled, or parallel HTTP fetch in modular dev mode.
    *
    * @param {string} [baseUrl='../assets/']
    * @param {(done: number, total: number) => void} [onProgress]
    * @returns {Promise<Record<string, Uint8Array>>}
    */
-  async function loadAllAssets(baseUrl = '../assets/', onProgress) {
-    if (typeof globalThis !== 'undefined' && globalThis.__NEXUS7_ASSET_PAK__) {
-      return unpackEmbeddedAssets(globalThis.__NEXUS7_ASSET_PAK__, onProgress);
+  function loadAllAssets(baseUrl, onProgress) {
+    if (baseUrl === undefined) baseUrl = '../assets/';
+    if (_G && _G.__NEXUS7_ASSET_PAK__) {
+      return unpackEmbeddedAssets(_G.__NEXUS7_ASSET_PAK__, onProgress);
     }
 
-    const total = ASSET_MANIFEST.length;
-    let done = 0;
+    var total = ASSET_MANIFEST.length;
+    var done = 0;
     /** @type {Record<string, Uint8Array>} */
-    const assets = Object.create(null);
+    var assets = Object.create(null);
 
-    await Promise.all(
-      ASSET_MANIFEST.map(async (name) => {
-        const resp = await fetch(`${baseUrl}${name}`);
-        if (!resp.ok) {
-          throw new Error(`Failed to fetch ${baseUrl}${name}: HTTP ${resp.status}`);
-        }
-        assets[name] = new Uint8Array(await resp.arrayBuffer());
-        done += 1;
-        if (onProgress) onProgress(done, total);
+    return Promise.all(
+      ASSET_MANIFEST.map(function (name) {
+        return fetchBinary(baseUrl + name).then(function (bytes) {
+          assets[name] = bytes;
+          done += 1;
+          if (onProgress) onProgress(done, total);
+        });
       })
-    );
-
-    return assets;
+    ).then(function () {
+      return assets;
+    });
   }
-    return { ASSET_MANIFEST, unpackEmbeddedAssets, loadAllAssets };
+    return { ASSET_MANIFEST: ASSET_MANIFEST, gunzipBytesSync: gunzipBytesSync, unpackEmbeddedAssets: unpackEmbeddedAssets, loadAllAssets: loadAllAssets };
   })();
+  var ASSET_MANIFEST = __mod0.ASSET_MANIFEST, gunzipBytesSync = __mod0.gunzipBytesSync, unpackEmbeddedAssets = __mod0.unpackEmbeddedAssets, loadAllAssets = __mod0.loadAllAssets;
 
   /* ==========================================================================
    * MODULE: web/js/engine/fixed.js
    * ========================================================================== */
-  const { SIN_PERIOD, SIN_MASK, SIN_TABLE_LEN, SIN_LUT, initFixedLut, sinQ8, cosQ8, packAbgr, xrgbToAbgr, abgrR, abgrG, abgrB, divTrunc, clamp, isqrt, readU16LE, readI16LE, readU32LE, readI32LE, readU16BE, readI16BE, readU32BE, readAbgrPalette } = (() => {
+  var __mod1 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Shared 68020 Fixed-Point Math, Sine LUT, & Pixel Packing Helpers
@@ -306,6 +545,32 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
    *      Pre-packing every AGA palette into ABGR32 lets every scanline blit write
    *      one native 32-bit word per pixel with zero per-pixel channel swizzling.
    */
+
+  // Polyfill `TypedArray.prototype.fill` for iOS 9 Safari (added in Safari 10).
+  // Modern browsers already have native `.fill()` and skip this loop completely.
+  (function () {
+    var ctors = [
+      typeof Uint8Array !== 'undefined' ? Uint8Array : null,
+      typeof Uint16Array !== 'undefined' ? Uint16Array : null,
+      typeof Uint32Array !== 'undefined' ? Uint32Array : null,
+      typeof Int8Array !== 'undefined' ? Int8Array : null,
+      typeof Int16Array !== 'undefined' ? Int16Array : null,
+      typeof Int32Array !== 'undefined' ? Int32Array : null,
+      typeof Float32Array !== 'undefined' ? Float32Array : null,
+    ];
+    function polyFill(val, start, end) {
+      var len = this.length;
+      var s = start === undefined ? 0 : (start < 0 ? Math.max(len + start, 0) : Math.min(start, len));
+      var e = end === undefined ? len : (end < 0 ? Math.max(len + end, 0) : Math.min(end, len));
+      for (var i = s; i < e; i++) this[i] = val;
+      return this;
+    }
+    for (var i = 0; i < ctors.length; i++) {
+      if (ctors[i] && typeof ctors[i].prototype.fill !== 'function') {
+        ctors[i].prototype.fill = polyFill;
+      }
+    }
+  })();
 
   const SIN_PERIOD = 2048;
   const SIN_MASK = SIN_PERIOD - 1;
@@ -423,20 +688,22 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
   }
 
   /** Reads `count` little-endian `u32` RGB24 colors into a packed ABGR32 `Uint32Array`. */
-  function readAbgrPalette(bytes, count, byteOffset = 0) {
+  function readAbgrPalette(bytes, count, byteOffset) {
+    if (byteOffset === undefined) byteOffset = 0;
     const pal = new Uint32Array(count);
     for (let i = 0; i < count; i++) {
       pal[i] = xrgbToAbgr(readU32LE(bytes, byteOffset + i * 4));
     }
     return pal;
   }
-    return { SIN_PERIOD, SIN_MASK, SIN_TABLE_LEN, SIN_LUT, initFixedLut, sinQ8, cosQ8, packAbgr, xrgbToAbgr, abgrR, abgrG, abgrB, divTrunc, clamp, isqrt, readU16LE, readI16LE, readU32LE, readI32LE, readU16BE, readI16BE, readU32BE, readAbgrPalette };
+    return { SIN_PERIOD: SIN_PERIOD, SIN_MASK: SIN_MASK, SIN_TABLE_LEN: SIN_TABLE_LEN, SIN_LUT: SIN_LUT, initFixedLut: initFixedLut, sinQ8: sinQ8, cosQ8: cosQ8, packAbgr: packAbgr, xrgbToAbgr: xrgbToAbgr, abgrR: abgrR, abgrG: abgrG, abgrB: abgrB, divTrunc: divTrunc, clamp: clamp, isqrt: isqrt, readU16LE: readU16LE, readI16LE: readI16LE, readU32LE: readU32LE, readI32LE: readI32LE, readU16BE: readU16BE, readI16BE: readI16BE, readU32BE: readU32BE, readAbgrPalette: readAbgrPalette };
   })();
+  var SIN_PERIOD = __mod1.SIN_PERIOD, SIN_MASK = __mod1.SIN_MASK, SIN_TABLE_LEN = __mod1.SIN_TABLE_LEN, SIN_LUT = __mod1.SIN_LUT, initFixedLut = __mod1.initFixedLut, sinQ8 = __mod1.sinQ8, cosQ8 = __mod1.cosQ8, packAbgr = __mod1.packAbgr, xrgbToAbgr = __mod1.xrgbToAbgr, abgrR = __mod1.abgrR, abgrG = __mod1.abgrG, abgrB = __mod1.abgrB, divTrunc = __mod1.divTrunc, clamp = __mod1.clamp, isqrt = __mod1.isqrt, readU16LE = __mod1.readU16LE, readI16LE = __mod1.readI16LE, readU32LE = __mod1.readU32LE, readI32LE = __mod1.readI32LE, readU16BE = __mod1.readU16BE, readI16BE = __mod1.readI16BE, readU32BE = __mod1.readU32BE, readAbgrPalette = __mod1.readAbgrPalette;
 
   /* ==========================================================================
    * MODULE: web/js/engine/mod_player.js
    * ========================================================================== */
-  const { PAL_VBL_HZ, ModPlayer, buildModPlayerWorkletCode } = (() => {
+  var __mod2 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — 4-Channel Amiga Paula ProTracker MOD Replayer
@@ -511,7 +778,8 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
      * @param {Uint8Array} modBytes - Complete `assets/nexus7.mod` binary.
      * @param {number} [sampleRate=44100] - Output audio sample rate in Hz.
      */
-    constructor(modBytes, sampleRate = 44100) {
+    constructor(modBytes, sampleRate) {
+      if (sampleRate === undefined) sampleRate = 44100;
       if (modBytes.byteLength <= 1084) {
         throw new Error('MOD file too short');
       }
@@ -940,11 +1208,13 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
    * @returns {string}
    */
   function buildModPlayerWorkletCode() {
+    var vibArr = [];
+    for (var i = 0; i < VIBRATO_SINE.length; i++) vibArr.push(VIBRATO_SINE[i]);
     return [
       `'use strict';`,
       `const PAL_VBL_HZ = ${PAL_VBL_HZ};`,
       `const PAULA_PAL_CLOCK = ${PAULA_PAL_CLOCK};`,
-      `const VIBRATO_SINE = new Uint8Array([${Array.from(VIBRATO_SINE).join(',')}]);`,
+      `const VIBRATO_SINE = new Uint8Array([${vibArr.join(',')}]);`,
       makeChannel.toString(),
       ModPlayer.toString(),
       `class Nexus7ModWorklet extends AudioWorkletProcessor {`,
@@ -953,18 +1223,19 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       `    this.player = null;`,
       `    this.paused = false;`,
       `    this.vblBatch = [];`,
-      `    this.port.onmessage = (ev) => {`,
+      `    var self = this;`,
+      `    this.port.onmessage = function (ev) {`,
       `      const msg = ev.data;`,
       `      if (!msg) return;`,
       `      if (msg.type === 'init') {`,
-      `        this.player = new ModPlayer(new Uint8Array(msg.modBuffer), sampleRate);`,
-      `        if (typeof msg.pos === 'number') this.player.seek(msg.pos, msg.row || 0);`,
-      `        this.paused = !!msg.paused;`,
-      `        this.port.postMessage({ type: 'ready', syncWord: this.player.syncWord() });`,
-      `      } else if (msg.type === 'seek' && this.player) {`,
-      `        this.player.seek(msg.pos, msg.row || 0);`,
+      `        self.player = new ModPlayer(new Uint8Array(msg.modBuffer), sampleRate);`,
+      `        if (typeof msg.pos === 'number') self.player.seek(msg.pos, msg.row || 0);`,
+      `        self.paused = !!msg.paused;`,
+      `        self.port.postMessage({ type: 'ready', syncWord: self.player.syncWord() });`,
+      `      } else if (msg.type === 'seek' && self.player) {`,
+      `        self.player.seek(msg.pos, msg.row || 0);`,
       `      } else if (msg.type === 'pause') {`,
-      `        this.paused = !!msg.paused;`,
+      `        self.paused = !!msg.paused;`,
       `      }`,
       `    };`,
       `  }`,
@@ -980,7 +1251,7 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       `    }`,
       `    const batch = this.vblBatch;`,
       `    batch.length = 0;`,
-      `    this.player.renderStereoF32(L, R, (sw) => batch.push(sw));`,
+      `    this.player.renderStereoF32(L, R, function (sw) { batch.push(sw); });`,
       `    if (batch.length > 0) {`,
       `      this.port.postMessage({ type: 'vbls', syncWords: batch.slice() });`,
       `    }`,
@@ -990,13 +1261,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       `registerProcessor('nexus7-mod-worklet', Nexus7ModWorklet);`,
     ].join('\n');
   }
-    return { PAL_VBL_HZ, ModPlayer, buildModPlayerWorkletCode };
+    return { PAL_VBL_HZ: PAL_VBL_HZ, ModPlayer: ModPlayer, buildModPlayerWorkletCode: buildModPlayerWorkletCode };
   })();
+  var PAL_VBL_HZ = __mod2.PAL_VBL_HZ, ModPlayer = __mod2.ModPlayer, buildModPlayerWorkletCode = __mod2.buildModPlayerWorkletCode;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part01_intro.js
    * ========================================================================== */
-  const { PART01_SRC_W, PART01_SRC_H, Part01Intro } = (() => {
+  var __mod3 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 01: Opening Credits & DLTA Vortex
@@ -1162,7 +1434,7 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
     /** Replicates exact 68k PRNG ($0eec, seed $0fda) and word centering ($0c5a..$0cf8). */
     _initCreditsScatter() {
       let d0 = 0xAEC2, d1 = 0x3F2B, d2 = 0xE9AD, d3 = 0xA39E;
-      const nextRand = () => {
+      function nextRand() {
         let s = d1 + d0; d1 = s & 0xFFFF; let x = s >>> 16;
         s = d2 + d1 + x; d2 = s & 0xFFFF; x = s >>> 16;
         s = d3 + d2 + x; d3 = s & 0xFFFF; x = s >>> 16;
@@ -1178,7 +1450,7 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
 
       let rIdx = 0;
-      this.wordLetters = CREDITS.map((cred) => {
+      this.wordLetters = CREDITS.map(function (cred) {
         let totalW = 0;
         for (let i = 0; i < cred.text.length; i++) {
           totalW += GLYPH_WIDTHS[glyphIndex(cred.text[i])] + cred.spacing;
@@ -1405,13 +1677,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { PART01_SRC_W, PART01_SRC_H, Part01Intro };
+    return { PART01_SRC_W: PART01_SRC_W, PART01_SRC_H: PART01_SRC_H, Part01Intro: Part01Intro };
   })();
+  var PART01_SRC_W = __mod3.PART01_SRC_W, PART01_SRC_H = __mod3.PART01_SRC_H, Part01Intro = __mod3.Part01Intro;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part02_voxel.js
    * ========================================================================== */
-  const { SRC_W, ACTIVE_X0, ACTIVE_W, SRC_H, Part02Voxel } = (() => {
+  var __mod4 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 02: Glitch Collapse & Voxel Landscape + Andromeda Logo
@@ -1753,7 +2026,9 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
     renderGlitch(p1, outFb, width, height) {
       outFb.fill(BLACK_ABGR, 0, width * height);
       const winIdx = Math.min(this.glitchVbl, GLITCH_WINDOWS.length - 1);
-      const [winY0, winY1] = GLITCH_WINDOWS[winIdx];
+      const win = GLITCH_WINDOWS[winIdx];
+      const winY0 = win[0];
+      const winY1 = win[1];
 
       const front = p1.bgBufs[p1.frontIdx];
       const pal = p1.palette64;
@@ -1855,13 +2130,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { SRC_W, ACTIVE_X0, ACTIVE_W, SRC_H, Part02Voxel };
+    return { SRC_W: SRC_W, ACTIVE_X0: ACTIVE_X0, ACTIVE_W: ACTIVE_W, SRC_H: SRC_H, Part02Voxel: Part02Voxel };
   })();
+  var SRC_W = __mod4.SRC_W, ACTIVE_X0 = __mod4.ACTIVE_X0, ACTIVE_W = __mod4.ACTIVE_W, SRC_H = __mod4.SRC_H, Part02Voxel = __mod4.Part02Voxel;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part03_title.js
    * ========================================================================== */
-  const { Part03Title } = (() => {
+  var __mod5 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 03: "NEXUS 7" Archmage Title Picture & Copper Shatter
@@ -1992,13 +2268,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part03Title };
+    return { Part03Title: Part03Title };
   })();
+  var Part03Title = __mod5.Part03Title;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part04_sphere.js
    * ========================================================================== */
-  const { Part04Sphere } = (() => {
+  var __mod6 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 04: Golden-Ring Hollow 3D Sphere
@@ -2259,13 +2536,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part04Sphere };
+    return { Part04Sphere: Part04Sphere };
   })();
+  var Part04Sphere = __mod6.Part04Sphere;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part05_gouraud.js
    * ========================================================================== */
-  const { HIRES_W, Part05Gouraud } = (() => {
+  var __mod7 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 05: "GOURAUD PULSE" (Dual-Mesh 3D Gouraud + Negative Flash)
@@ -2686,13 +2964,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { HIRES_W, Part05Gouraud };
+    return { HIRES_W: HIRES_W, Part05Gouraud: Part05Gouraud };
   })();
+  var HIRES_W = __mod7.HIRES_W, Part05Gouraud = __mod7.Part05Gouraud;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part06_crack.js
    * ========================================================================== */
-  const { Part06Crack } = (() => {
+  var __mod8 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 06: Jagged Crack Shutter + 18 Volumetric Light Beams
@@ -2789,8 +3068,10 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
 
       this.crackX = new Int32Array(SRC_H);
       for (let seg = 0; seg < 8; seg++) {
-        const [x0, y0] = CRACK_PTS[seg];
-        const [x1, y1] = CRACK_PTS[seg + 1];
+        const p0 = CRACK_PTS[seg];
+        const p1 = CRACK_PTS[seg + 1];
+        const x0 = p0[0], y0 = p0[1];
+        const x1 = p1[0], y1 = p1[1];
         const dy = y1 - y0;
         for (let k = 0; k < dy; k++) {
           const y = y0 + k;
@@ -2809,9 +3090,10 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.livePal = new Uint32Array(32);
       this.prng = new Uint16Array(4);
-      this.beams = Array.from({ length: 18 }, () => ({
-        life: 0, plane: 0, segIdx: 0, phase: 0, age: 0,
-      }));
+      this.beams = [];
+      for (let bi = 0; bi < 18; bi++) {
+        this.beams.push({ life: 0, plane: 0, segIdx: 0, phase: 0, age: 0 });
+      }
 
       this.reset();
     }
@@ -3032,13 +3314,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part06Crack };
+    return { Part06Crack: Part06Crack };
   })();
+  var Part06Crack = __mod8.Part06Crack;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part07_beams.js
    * ========================================================================== */
-  const { Part07Beams } = (() => {
+  var __mod9 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 07: Volumetric Light-Beam Sphere
@@ -3110,7 +3393,10 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.portalMask = new Uint8Array(SRC_W * SRC_H);
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.livePal64 = new Uint32Array(64);
-      this.emittersRot = Array.from({ length: 6 }, () => ({ x: 0, y: 0, z: 1 }));
+      this.emittersRot = [];
+      for (let ei = 0; ei < 6; ei++) {
+        this.emittersRot.push({ x: 0, y: 0, z: 1 });
+      }
       this.reset();
     }
 
@@ -3190,7 +3476,8 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       const m8 = (cosQ8(d0) + cosQ8(a3)) >> 1;
 
       for (let i = 0; i < 6; i++) {
-        const [ex0, ey0, ez0] = EMITTERS[i];
+        const em = EMITTERS[i];
+        const ex0 = em[0], ey0 = em[1], ez0 = em[2];
         const er = this.emittersRot[i];
         er.x = (m0 * ex0 + m1 * ey0 + m2 * ez0) >> 8;
         er.y = (m3 * ex0 + m4 * ey0 + m5 * ez0) >> 8;
@@ -3387,13 +3674,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part07Beams };
+    return { Part07Beams: Part07Beams };
   })();
+  var Part07Beams = __mod9.Part07Beams;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part08_void.js
    * ========================================================================== */
-  const { Part08Void } = (() => {
+  var __mod10 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 08: "SHADE CLUSTER" + "USE YOUR PERCEPTION"
@@ -3485,14 +3773,15 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.pbFontRaw = assets['part08_phaseb_font.bin'];
 
       const palRaw = assets['part08_palettes.bin'];
-      this.palettes = Array.from({ length: 4 }, (_, p) => {
+      this.palettes = [];
+      for (let p = 0; p < 4; p++) {
         const arr = new Uint32Array(32);
         for (let i = 0; i < 32; i++) {
           const rgb = readU32LE(palRaw, (p * 32 + i) * 4);
           arr[i] = packAbgr((rgb >>> 16) & 0xFF, (rgb >>> 8) & 0xFF, rgb & 0xFF);
         }
-        return arr;
-      });
+        this.palettes.push(arr);
+      }
       this.bgPal = new Uint32Array(4);
       for (let i = 0; i < 4; i++) {
         const rgb = readU32LE(palRaw, (128 + i) * 4);
@@ -3522,9 +3811,10 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.pbBoltsFb = new Uint8Array(SRC_W * SRC_H);
       this.bgLive = new Uint32Array(4);
       this.pbPrng = new Uint16Array(3);
-      this.bolts = Array.from({ length: NUM_BOLTS }, () => ({
-        head: 0, z: 0, px: new Int16Array(8), py: new Int16Array(8),
-      }));
+      this.bolts = [];
+      for (let bi = 0; bi < NUM_BOLTS; bi++) {
+        this.bolts.push({ head: 0, z: 0, px: new Int16Array(8), py: new Int16Array(8) });
+      }
 
       for (let li = 0; li < PB_LINES.length; li++) {
         this._stampPhaseBLine(PB_LINES[li], 56 + li * 24);
@@ -3763,8 +4053,8 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       const d6 = (a3 - az) & mask;
 
       const s4 = this.sin4k;
-      const sin = (i) => s4[i];
-      const cos = (i) => s4[1024 + i];
+      function sin(i) { return s4[i]; }
+      function cos(i) { return s4[1024 + i]; }
 
       const vxX = (cos(d2) + cos(d1)) >> 1;
       const vxY = (sin(d1) - sin(d2)) >> 1;
@@ -3957,13 +4247,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part08Void };
+    return { Part08Void: Part08Void };
   })();
+  var Part08Void = __mod10.Part08Void;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part09_warper.js
    * ========================================================================== */
-  const { GRID_W, GRID_H, Part09Warper } = (() => {
+  var __mod11 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 09: "MOTION BLUR" — 16-Frame Motion-Blurred Bicubic Warper
@@ -4091,9 +4382,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.texG = new Uint8Array(65536);
       this.texB = new Uint8Array(65536);
 
-      this.ringR = Array.from({ length: RING_LEN }, () => new Uint8Array(GRID_N));
-      this.ringG = Array.from({ length: RING_LEN }, () => new Uint8Array(GRID_N));
-      this.ringB = Array.from({ length: RING_LEN }, () => new Uint8Array(GRID_N));
+      this.ringR = [];
+      this.ringG = [];
+      this.ringB = [];
+      for (let ri = 0; ri < RING_LEN; ri++) {
+        this.ringR.push(new Uint8Array(GRID_N));
+        this.ringG.push(new Uint8Array(GRID_N));
+        this.ringB.push(new Uint8Array(GRID_N));
+      }
       this.sumR = new Uint16Array(GRID_N);
       this.sumG = new Uint16Array(GRID_N);
       this.sumB = new Uint16Array(GRID_N);
@@ -4322,13 +4618,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
   function v8Signed(u8) {
     return u8 & 0x80 ? u8 - 256 : u8;
   }
-    return { GRID_W, GRID_H, Part09Warper };
+    return { GRID_W: GRID_W, GRID_H: GRID_H, Part09Warper: Part09Warper };
   })();
+  var GRID_W = __mod11.GRID_W, GRID_H = __mod11.GRID_H, Part09Warper = __mod11.Part09Warper;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part10_flash.js
    * ========================================================================== */
-  const { Part10Flash } = (() => {
+  var __mod12 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 10: 3-Beat Synchronized Title Card Reveal
@@ -4419,13 +4716,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part10Flash };
+    return { Part10Flash: Part10Flash };
   })();
+  var Part10Flash = __mod12.Part10Flash;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part11_morph.js
    * ========================================================================== */
-  const { Part11Morph } = (() => {
+  var __mod13 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 11: "NATURAL MOTION" (Hopping 3D Lamp) & Celtic Swirl Sphere
@@ -5400,13 +5698,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part11Morph };
+    return { Part11Morph: Part11Morph };
   })();
+  var Part11Morph = __mod13.Part11Morph;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part12_plasma.js
    * ========================================================================== */
-  const { Part12Plasma } = (() => {
+  var __mod14 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 12: "PLASMA ZOOM" (128×86 Midpoint-Displacement RGB12 Fractal)
@@ -5545,8 +5844,10 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.rowAbgr = new Uint32Array(320);
 
       // Pre-allocated triple buffers for zoom step
-      this.vTriples = Array.from({ length: 4 }, () => ({ srcA: 0, dst: 0, srcB: 0 }));
-      this.hTriples = Array.from({ length: 6 }, () => ({ left: 0, dst: 0, right: 0 }));
+      this.vTriples = [];
+      for (let vi = 0; vi < 4; vi++) this.vTriples.push({ srcA: 0, dst: 0, srcB: 0 });
+      this.hTriples = [];
+      for (let hi = 0; hi < 6; hi++) this.hTriples.push({ left: 0, dst: 0, right: 0 });
 
       this.reset();
     }
@@ -5800,13 +6101,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part12Plasma };
+    return { Part12Plasma: Part12Plasma };
   })();
+  var Part12Plasma = __mod14.Part12Plasma;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part13_scroller.js
    * ========================================================================== */
-  const { Part13Scroller } = (() => {
+  var __mod15 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 13: The Legendary Raytraced 3D Extruded Scroller
@@ -5980,9 +6282,9 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
             }
             if (cz.length > 0 && nc < MAX_CONTOURS) {
               contoursTmp.push({
-                z: Int32Array.from(cz),
-                x: Int32Array.from(cx),
-                y: Int32Array.from(cy),
+                z: new Int32Array(cz),
+                x: new Int32Array(cx),
+                y: new Int32Array(cy),
                 count: cz.length,
               });
               nc++;
@@ -6026,7 +6328,10 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.vbl = 0;
       // Exact triple-buffered mask ring (`$fd0 -> $fd8 -> $fd4`) +2 frame phase
       this.frameIdx = 2;
-      this.slots = Array.from({ length: MAX_SLOTS }, () => ({ contours: [], numContours: 0, timer: 0 }));
+      this.slots = [];
+      for (let si = 0; si < MAX_SLOTS; si++) {
+        this.slots.push({ contours: [], numContours: 0, timer: 0 });
+      }
       this.head = 0;
       this.tail = 1;
       this.slots[0].numContours = 0;
@@ -6219,13 +6524,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part13Scroller };
+    return { Part13Scroller: Part13Scroller };
   })();
+  var Part13Scroller = __mod15.Part13Scroller;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part14_end.js
    * ========================================================================== */
-  const { Part14End } = (() => {
+  var __mod16 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 14: Flying 3D Andromeda Triangle & End Screen
@@ -6498,7 +6804,8 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       this.triY[8] = this.triY[0];
 
       // 1. Precompute exact 8 radial starburst frames (`15_part @ 0x4136..0x4152`)
-      this.starburst = Array.from({ length: 8 }, () => new Uint8Array(SRC_W * SRC_H));
+      this.starburst = [];
+      for (let sbi = 0; sbi < 8; sbi++) this.starburst.push(new Uint8Array(SRC_W * SRC_H));
       const initPrng = new Uint16Array([0xFDF6, 0xFEFF, 0xE803, 0xFE23]);
       const px4 = new Int32Array(4);
       const py4 = new Int32Array(4);
@@ -6599,13 +6906,10 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
     reset() {
       this.vbl = 0;
       this.starIdx = 0;
-      this.beams = Array.from({ length: 15 }, () => ({
-        life: 0,
-        planeBit: 1,
-        edge: 0,
-        t0: 0,
-        age: 0,
-      }));
+      this.beams = [];
+      for (let bi = 0; bi < 15; bi++) {
+        this.beams.push({ life: 0, planeBit: 1, edge: 0, t0: 0, age: 0 });
+      }
       this.beamLayer.fill(0);
       this.resetFly();
     }
@@ -6825,13 +7129,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { Part14End };
+    return { Part14End: Part14End };
   })();
+  var Part14End = __mod16.Part14End;
 
   /* ==========================================================================
    * MODULE: web/js/engine/demo.js
    * ========================================================================== */
-  const { ActiveStage, STAGE_MENU, DemoEngine } = (() => {
+  var __mod17 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Master Demo Engine (`DemoEngine`)
@@ -6908,7 +7213,8 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
      * @param {Record<string, Uint8Array>} assets - Map of all 56 extracted asset buffers.
      * @param {number} [sampleRate=44100] - Audio sample rate for the built-in `ModPlayer`.
      */
-    constructor(assets, sampleRate = 44100) {
+    constructor(assets, sampleRate) {
+      if (sampleRate === undefined) sampleRate = 44100;
       initFixedLut(assets['sin_lut.bin']);
       this.assets = assets;
       this.music = new ModPlayer(assets['nexus7.mod'], sampleRate);
@@ -7058,7 +7364,9 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
         [ActiveStage.PART14_FLY]: [0x27, 0x2E],
         [ActiveStage.PART14_END]: [0x27, 0x3F],
       };
-      const [pos, row] = targets[stageId] || [0, 0];
+      const target = targets[stageId] || [0, 0];
+      const pos = target[0];
+      const row = target[1];
 
       this.endReached = stageId === ActiveStage.PART14_END;
       this.music.seek(pos, row);
@@ -7139,13 +7447,14 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
       }
     }
   }
-    return { ActiveStage, STAGE_MENU, DemoEngine };
+    return { ActiveStage: ActiveStage, STAGE_MENU: STAGE_MENU, DemoEngine: DemoEngine };
   })();
+  var ActiveStage = __mod17.ActiveStage, STAGE_MENU = __mod17.STAGE_MENU, DemoEngine = __mod17.DemoEngine;
 
   /* ==========================================================================
    * MODULE: web/js/audio_driver.js
    * ========================================================================== */
-  const { WebAudioDriver } = (() => {
+  var __mod18 = (function () {
   /**
    * Nexus 7 — Web Audio Driver (`WebAudioDriver`)
    *
@@ -7154,12 +7463,23 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
    *      (works identically in modular dev mode AND inside the single-file JS
    *      bundle, running on the dedicated real-time audio rendering thread).
    *   2. **Fallback**: `ScriptProcessorNode` (automatically used on `file://`
-   *      origins or older browsers where `audioWorklet` is unavailable).
+   *      origins and older browsers down to iOS 9 Safari `webkitAudioContext`).
    *
    * Emits exact 50 Hz PAL VBL `syncWord` ticks (`(songPos << 8) | row`) back to
    * the main thread so visuals lock sample-accurately to the ProTracker clock
    * with zero drift.
    */
+
+  var _G = typeof globalThis !== 'undefined'
+    ? globalThis
+    : (typeof window !== 'undefined' ? window : self);
+
+  function asPromise(maybeThenable) {
+    if (maybeThenable && typeof maybeThenable.then === 'function') {
+      return maybeThenable;
+    }
+    return Promise.resolve();
+  }
 
   class WebAudioDriver {
     /**
@@ -7183,11 +7503,12 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
     /**
      * Unlocks the browser `AudioContext` synchronously inside a user gesture so
      * playback can safely begin after a pre-roll pause (e.g. 5 seconds of black).
+     * Safe on legacy iOS 9 `webkitAudioContext` where `resume()` may return void.
      */
-    async unlock() {
-      const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
+    unlock() {
+      var AudioCtx = _G.AudioContext || _G.webkitAudioContext;
       if (!AudioCtx) {
-        throw new Error('Web Audio API is not supported in this browser.');
+        return Promise.reject(new Error('Web Audio API is not supported in this browser.'));
       }
       if (!this.ctx) {
         this.ctx = new AudioCtx();
@@ -7195,18 +7516,24 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
         this.gainNode.gain.value = this.muted ? 0.0 : 1.0;
         this.gainNode.connect(this.ctx.destination);
       }
-      if (this.ctx.state === 'suspended') {
-        await this.ctx.resume();
-      }
+
+      var p = (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function')
+        ? asPromise(this.ctx.resume())
+        : Promise.resolve();
+
       // Emit a 1-sample silent buffer inside the tap gesture so iOS Safari
-      // keeps the audio graph unlocked through the 5-second black pre-roll.
+      // (including iOS 9!) unlocks and keeps the audio graph alive through the
+      // 5-second black pre-roll.
       try {
-        const buf = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
-        const src = this.ctx.createBufferSource();
+        var buf = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+        var src = this.ctx.createBufferSource();
         src.buffer = buf;
         src.connect(this.gainNode);
-        src.start(0);
+        if (typeof src.start === 'function') src.start(0);
+        else if (typeof src.noteOn === 'function') src.noteOn(0);
       } catch (_) {}
+
+      return p;
     }
 
     /**
@@ -7216,89 +7543,103 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
      * @param {number} [row=0] - Initial pattern row.
      * @param {boolean} [startPaused=false] - Keep audio output silent until `setPaused(false)`.
      */
-    async start(pos = 0, row = 0, startPaused = false) {
-      await this.unlock();
-      this.paused = !!startPaused;
+    start(pos, row, startPaused) {
+      if (pos === undefined) pos = 0;
+      if (row === undefined) row = 0;
+      if (startPaused === undefined) startPaused = false;
 
-      if (this.mode !== 'idle') {
-        this.seek(pos, row);
-        this.setPaused(this.paused);
-        return;
-      }
+      var self = this;
+      return this.unlock().then(function () {
+        self.paused = !!startPaused;
 
-      // Prefer dedicated-thread AudioWorklet when available (HTTPS / localhost)
-      if (this.ctx.audioWorklet && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
-        try {
-          await this._initWorklet(pos, row, this.paused);
-          this.mode = 'worklet';
+        if (self.mode !== 'idle') {
+          self.seek(pos, row);
+          self.setPaused(self.paused);
           return;
-        } catch (err) {
-          console.warn('[Nexus7] AudioWorklet unavailable, falling back to ScriptProcessorNode:', err);
         }
-      }
 
-      // Fallback for file:// origins or browsers without AudioWorklet
-      this._initScriptProcessor(pos, row);
-      this.mode = 'script';
+        // Prefer dedicated-thread AudioWorklet when available (modern HTTPS / localhost)
+        if (self.ctx.audioWorklet && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+          return self._initWorklet(pos, row, self.paused).then(function () {
+            self.mode = 'worklet';
+          }, function (err) {
+            console.warn('[Nexus7] AudioWorklet unavailable, falling back to ScriptProcessorNode:', err);
+            self._initScriptProcessor(pos, row);
+            self.mode = 'script';
+          });
+        }
+
+        // Fallback for file:// origins and legacy browsers (including iOS 9 Safari)
+        self._initScriptProcessor(pos, row);
+        self.mode = 'script';
+      });
     }
 
-    async _initWorklet(pos, row, startPaused) {
-      const code = buildModPlayerWorkletCode();
-      const blob = new Blob([code], { type: 'application/javascript' });
+    _initWorklet(pos, row, startPaused) {
+      var self = this;
+      var code = buildModPlayerWorkletCode();
+      var blob = new Blob([code], { type: 'application/javascript' });
       this._blobUrl = URL.createObjectURL(blob);
-      await this.ctx.audioWorklet.addModule(this._blobUrl);
 
-      const node = new AudioWorkletNode(this.ctx, 'nexus7-mod-worklet', {
-        numberOfInputs: 0,
-        numberOfOutputs: 1,
-        outputChannelCount: [2],
-      });
+      return this.ctx.audioWorklet.addModule(this._blobUrl).then(function () {
+        var node = new AudioWorkletNode(self.ctx, 'nexus7-mod-worklet', {
+          numberOfInputs: 0,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+        });
 
-      node.port.onmessage = (ev) => {
-        const msg = ev.data;
-        if (msg && msg.type === 'vbls' && !this.paused) {
-          const list = msg.syncWords;
-          for (let i = 0; i < list.length; i++) {
-            this.onVbl(list[i]);
+        node.port.onmessage = function (ev) {
+          var msg = ev.data;
+          if (msg && msg.type === 'vbls' && !self.paused) {
+            var list = msg.syncWords;
+            for (var i = 0; i < list.length; i++) {
+              self.onVbl(list[i]);
+            }
           }
-        }
-      };
+        };
 
-      // Transfer a clean standalone ArrayBuffer copy of `nexus7.mod` to the audio thread
-      const modCopy = new Uint8Array(this.modBytes.byteLength);
-      modCopy.set(this.modBytes);
-      node.port.postMessage(
-        { type: 'init', modBuffer: modCopy.buffer, pos, row, paused: !!startPaused },
-        [modCopy.buffer]
-      );
+        var modCopy = new Uint8Array(self.modBytes.byteLength);
+        modCopy.set(self.modBytes);
+        node.port.postMessage(
+          { type: 'init', modBuffer: modCopy.buffer, pos: pos, row: row, paused: !!startPaused },
+          [modCopy.buffer]
+        );
 
-      node.connect(this.gainNode);
-      this.workletNode = node;
+        node.connect(self.gainNode);
+        self.workletNode = node;
+      });
     }
 
     _initScriptProcessor(pos, row) {
-      const player = new ModPlayer(this.modBytes, this.ctx.sampleRate);
+      var self = this;
+      var player = new ModPlayer(this.modBytes, this.ctx.sampleRate);
       player.seek(pos, row);
       this.fallbackPlayer = player;
 
-      const node = this.ctx.createScriptProcessor(1024, 0, 2);
-      node.onaudioprocess = (ev) => {
-        const outL = ev.outputBuffer.getChannelData(0);
-        const outR = ev.outputBuffer.getChannelData(1);
-        if (this.paused) {
-          outL.fill(0);
-          outR.fill(0);
+      // 2048-frame buffer (~46 ms at 44.1 kHz, ~2 VBLs per callback) gives smooth
+      // crackle-free playback even on older dual-core mobile CPUs like iPad 2 / iOS 9.
+      var createProc = this.ctx.createScriptProcessor || this.ctx.createJavaScriptNode;
+      var node = createProc.call(this.ctx, 2048, 0, 2);
+      node.onaudioprocess = function (ev) {
+        var outL = ev.outputBuffer.getChannelData(0);
+        var outR = ev.outputBuffer.getChannelData(1);
+        if (self.paused) {
+          for (var i = 0; i < outL.length; i++) {
+            outL[i] = 0;
+            outR[i] = 0;
+          }
           return;
         }
-        player.renderStereoF32(outL, outR, this.onVbl);
+        player.renderStereoF32(outL, outR, self.onVbl);
       };
       node.connect(this.gainNode);
       this.scriptNode = node;
     }
 
-    seek(pos, row = 0) {
+    seek(pos, row) {
+      if (row === undefined) row = 0;
       if (this.workletNode) {
-        this.workletNode.port.postMessage({ type: 'seek', pos, row });
+        this.workletNode.port.postMessage({ type: 'seek', pos: pos, row: row });
       } else if (this.fallbackPlayer) {
         this.fallbackPlayer.seek(pos, row);
       }
@@ -7310,10 +7651,12 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
         this.workletNode.port.postMessage({ type: 'pause', paused: this.paused });
       }
       if (this.ctx) {
-        if (this.paused && this.ctx.state === 'running') {
-          this.ctx.suspend().catch(() => {});
-        } else if (!this.paused && this.ctx.state === 'suspended') {
-          this.ctx.resume().catch(() => {});
+        if (this.paused && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+          var sp = this.ctx.suspend();
+          if (sp && typeof sp.catch === 'function') sp.catch(function () {});
+        } else if (!this.paused && this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+          var rp = this.ctx.resume();
+          if (rp && typeof rp.catch === 'function') rp.catch(function () {});
         }
       }
     }
@@ -7321,7 +7664,11 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
     setMuted(muted) {
       this.muted = !!muted;
       if (this.gainNode && this.ctx) {
-        this.gainNode.gain.setValueAtTime(this.muted ? 0.0 : 1.0, this.ctx.currentTime);
+        if (typeof this.gainNode.gain.setValueAtTime === 'function') {
+          this.gainNode.gain.setValueAtTime(this.muted ? 0.0 : 1.0, this.ctx.currentTime);
+        } else {
+          this.gainNode.gain.value = this.muted ? 0.0 : 1.0;
+        }
       }
     }
 
@@ -7339,19 +7686,23 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
         this._blobUrl = null;
       }
       if (this.ctx) {
-        this.ctx.close().catch(() => {});
+        if (typeof this.ctx.close === 'function') {
+          var cp = this.ctx.close();
+          if (cp && typeof cp.catch === 'function') cp.catch(function () {});
+        }
         this.ctx = null;
       }
       this.mode = 'idle';
     }
   }
-    return { WebAudioDriver };
+    return { WebAudioDriver: WebAudioDriver };
   })();
+  var WebAudioDriver = __mod18.WebAudioDriver;
 
   /* ==========================================================================
    * MODULE: web/js/main.js
    * ========================================================================== */
-  const { bootNexus7Demo } = (() => {
+  var __mod19 = (function () {
   /**
    * Nexus 7 — Browser Entry Point, Canvas Renderer, & Minimal Presentation Shell
    *
@@ -7360,473 +7711,507 @@ globalThis.__NEXUS7_ASSET_PAK__ = {
    * and typography while cleanly pixel-doubling LoRes 320×256 effects) inside an
    * authentic 4:3 pixel-crisp viewport locked to the Web Audio 50 Hz PAL VBL clock.
    *
-   * Presentation respects the original authors with zero visual chrome:
+   * Engineered to run cleanly from legacy iOS 9 Safari (iPad 2 / iPhone 4S) all
+   * the way to modern desktop, iPhone, and Android browsers with zero degradation:
    *   - Pure black screen with a stark black-and-white `START` button.
-   *   - Pressing `START` immediately hides the button and mouse cursor, holds
-   *     pure black for 5 seconds, then begins the demo cleanly from `$00:00`.
+   *   - Pressing `START` immediately hides the button and mouse cursor, requests
+   *     fullscreen (standard API or iPhone 4:3 `<video>` fallback), holds pure
+   *     black for 5 seconds, then begins the demo cleanly from `$00:00`.
    *   - Mouse cursor hides immediately whenever not moving.
    */
 
 
 
-  const CANVAS_W = 640;
-  const CANVAS_H = 256;
-  const START_PAUSE_MS = 5000;
-  const CURSOR_IDLE_HIDE_MS = 350;
+  var _G = typeof globalThis !== 'undefined'
+    ? globalThis
+    : (typeof window !== 'undefined' ? window : self);
 
-  /** Inline fallback stylesheet used when `nexus7-demo.js` is loaded standalone without `style.css`. */
-  const INLINE_FALLBACK_CSS = `
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; color: #fff;
-    font-family: monospace; overflow: hidden; overscroll-behavior: none;
-    -webkit-tap-highlight-color: transparent; }
-  body.n7-hide-cursor, body.n7-hide-cursor * { cursor: none !important; }
-  #nexus7-root { position: fixed; inset: 0; width: 100vw; height: 100vh; width: 100dvw; height: 100dvh;
-    display: flex; align-items: center; justify-content: center; background: #000;
-    user-select: none; -webkit-user-select: none; touch-action: manipulation; }
-  #nexus7-stage { position: relative; width: min(100vw, calc(100vh * 4 / 3));
-    height: min(100vh, calc(100vw * 3 / 4)); width: min(100dvw, calc(100dvh * 4 / 3));
-    height: min(100dvh, calc(100dvw * 3 / 4)); display: flex; align-items: center;
-    justify-content: center; background: #000; }
-  #nexus7-canvas { width: 100%; height: 100%; display: block; background: #000;
-    image-rendering: pixelated; image-rendering: crisp-edges; }
-  #nexus7-overlay { position: absolute; inset: 0; display: flex; align-items: center;
-    justify-content: center; background: #000; z-index: 20; }
-  #nexus7-overlay.hidden { display: none; }
-  #nexus7-start-btn { min-width: 120px; min-height: 44px; padding: 10px 26px; border: 1px solid #fff;
-    background: #000; color: #fff; font-family: monospace; font-size: 16px; letter-spacing: 0.12em;
-    cursor: pointer; border-radius: 0; touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent; }
-  @media (hover: hover) { #nexus7-start-btn:hover:not(:disabled) { background: #fff; color: #000; } }
-  #nexus7-start-btn:disabled { visibility: hidden; cursor: default; }
-  #nexus7-hud { position: absolute; left: max(12px, env(safe-area-inset-left));
-    right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom));
-    z-index: 15; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 8px; padding: 6px 10px; background: rgba(0, 0, 0, 0.88); border: 1px solid #fff;
-    font-family: monospace; font-size: 12px; }
-  #nexus7-hud.hidden { display: none; }
-  .n7-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .n7-btn, .n7-select { background: #000; color: #fff; border: 1px solid #fff; border-radius: 0;
-    padding: 3px 8px; font-family: monospace; font-size: 12px; cursor: pointer; }
-  @media (hover: hover) { .n7-btn:hover { background: #fff; color: #000; } }
-  .n7-sync { color: #fff; min-width: 60px; }
-  .n7-hint { color: #aaa; font-size: 11px; }
-  `;
+  var CANVAS_W = 640;
+  var CANVAS_H = 256;
+  var START_PAUSE_MS = 5000;
+  var CURSOR_IDLE_HIDE_MS = 350;
+
+  function nowMs() {
+    return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  }
+
+  /** Inline fallback stylesheet used when `nexus7.js` is loaded standalone without `style.css`. */
+  var INLINE_FALLBACK_CSS = [
+    'html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; color: #fff;',
+    '  font-family: monospace; overflow: hidden; overscroll-behavior: none;',
+    '  -webkit-tap-highlight-color: transparent; }',
+    'body.n7-hide-cursor, body.n7-hide-cursor * { cursor: none !important; }',
+    '#nexus7-root { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%;',
+    '  width: 100dvw; height: 100dvh; display: -webkit-flex; display: flex;',
+    '  -webkit-align-items: center; align-items: center; -webkit-justify-content: center;',
+    '  justify-content: center; background: #000; user-select: none; -webkit-user-select: none;',
+    '  touch-action: manipulation; }',
+    '#nexus7-stage { position: relative; width: 100%; height: 100%;',
+    '  width: min(100vw, calc(100vh * 4 / 3)); height: min(100vh, calc(100vw * 3 / 4));',
+    '  width: min(100dvw, calc(100dvh * 4 / 3)); height: min(100dvh, calc(100dvw * 3 / 4));',
+    '  display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;',
+    '  -webkit-justify-content: center; justify-content: center; background: #000; }',
+    '#nexus7-canvas { width: 100%; height: 100%; display: block; background: #000;',
+    '  image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;',
+    '  image-rendering: pixelated; }',
+    '#nexus7-overlay { position: absolute; top: 0; right: 0; bottom: 0; left: 0;',
+    '  display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;',
+    '  -webkit-justify-content: center; justify-content: center; background: #000; z-index: 20; }',
+    '#nexus7-overlay.hidden { display: none; }',
+    '#nexus7-start-btn { min-width: 120px; min-height: 44px; padding: 10px 26px; border: 1px solid #fff;',
+    '  background: #000; color: #fff; font-family: monospace; font-size: 16px; letter-spacing: 0.12em;',
+    '  cursor: pointer; border-radius: 0; -webkit-appearance: none; touch-action: manipulation;',
+    '  -webkit-tap-highlight-color: transparent; }',
+    '@media (hover: hover) { #nexus7-start-btn:hover:not(:disabled) { background: #fff; color: #000; } }',
+    '#nexus7-start-btn:disabled { visibility: hidden; cursor: default; }',
+    '#nexus7-hud { position: absolute; left: 12px; right: 12px; bottom: 12px;',
+    '  left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));',
+    '  bottom: max(12px, env(safe-area-inset-bottom)); z-index: 15; display: -webkit-flex;',
+    '  display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-align-items: center;',
+    '  align-items: center; -webkit-justify-content: space-between; justify-content: space-between;',
+    '  gap: 8px; padding: 6px 10px; background: rgba(0, 0, 0, 0.88); border: 1px solid #fff;',
+    '  font-family: monospace; font-size: 12px; }',
+    '#nexus7-hud.hidden { display: none; }',
+    '.n7-group { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;',
+    '  -webkit-flex-wrap: wrap; flex-wrap: wrap; gap: 8px; }',
+    '.n7-btn, .n7-select { background: #000; color: #fff; border: 1px solid #fff; border-radius: 0;',
+    '  padding: 3px 8px; font-family: monospace; font-size: 12px; cursor: pointer; }',
+    '@media (hover: hover) { .n7-btn:hover { background: #fff; color: #000; } }',
+    '.n7-sync { color: #fff; min-width: 60px; }',
+    '.n7-hint { color: #aaa; font-size: 11px; }',
+  ].join('\n');
 
   function ensureStylesAndDom() {
     if (!document.getElementById('nexus7-style-link') && !document.getElementById('nexus7-inline-style')) {
-      const style = document.createElement('style');
+      var style = document.createElement('style');
       style.id = 'nexus7-inline-style';
       style.textContent = INLINE_FALLBACK_CSS;
       document.head.appendChild(style);
     }
 
-    let root = document.getElementById('nexus7-root');
+    var root = document.getElementById('nexus7-root');
     if (!root) {
       root = document.createElement('div');
       root.id = 'nexus7-root';
-      root.innerHTML = `
-        <div id="nexus7-stage">
-          <canvas id="nexus7-canvas" width="${CANVAS_W}" height="${CANVAS_H}"></canvas>
-          <div id="nexus7-overlay">
-            <button id="nexus7-start-btn" disabled>START</button>
-          </div>
-          <div id="nexus7-hud" class="hidden">
-            <div class="n7-group">
-              <span id="nexus7-sync" class="n7-sync">$00:00</span>
-              <button id="nexus7-prev" class="n7-btn" title="Previous Stage ([)">&laquo;</button>
-              <select id="nexus7-stage-select" class="n7-select" aria-label="Jump to stage"></select>
-              <button id="nexus7-next" class="n7-btn" title="Next Stage (])">&raquo;</button>
-            </div>
-            <div class="n7-group">
-              <button id="nexus7-pause" class="n7-btn">Pause</button>
-              <button id="nexus7-mute" class="n7-btn">Mute</button>
-              <button id="nexus7-fs" class="n7-btn">Fullscreen</button>
-              <span class="n7-hint">H: HUD &middot; Space: Pause &middot; [ / ]: Stage &middot; F: Fullscreen &middot; R: Restart</span>
-            </div>
-          </div>
-        </div>
-      `;
+      root.innerHTML =
+        '<div id="nexus7-stage">' +
+          '<canvas id="nexus7-canvas" width="' + CANVAS_W + '" height="' + CANVAS_H + '"></canvas>' +
+          '<div id="nexus7-overlay">' +
+            '<button id="nexus7-start-btn" disabled>START</button>' +
+          '</div>' +
+          '<div id="nexus7-hud" class="hidden">' +
+            '<div class="n7-group">' +
+              '<span id="nexus7-sync" class="n7-sync">$00:00</span>' +
+              '<button id="nexus7-prev" class="n7-btn" title="Previous Stage ([)">&laquo;</button>' +
+              '<select id="nexus7-stage-select" class="n7-select" aria-label="Jump to stage"></select>' +
+              '<button id="nexus7-next" class="n7-btn" title="Next Stage (])">&raquo;</button>' +
+            '</div>' +
+            '<div class="n7-group">' +
+              '<button id="nexus7-pause" class="n7-btn">Pause</button>' +
+              '<button id="nexus7-mute" class="n7-btn">Mute</button>' +
+              '<button id="nexus7-fs" class="n7-btn">Fullscreen</button>' +
+              '<span class="n7-hint">H: HUD &middot; Space: Pause &middot; [ / ]: Stage &middot; F: Fullscreen &middot; R: Restart</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
       document.body.appendChild(root);
     }
     return root;
   }
 
+  function hex2(v) {
+    var s = (v & 0xFF).toString(16).toUpperCase();
+    return s.length < 2 ? '0' + s : s;
+  }
+
   function formatSyncWord(sw) {
-    const pos = ((sw >>> 8) & 0xFF).toString(16).toUpperCase().padStart(2, '0');
-    const row = (sw & 0xFF).toString(16).toUpperCase().padStart(2, '0');
-    return `$${pos}:${row}`;
+    return '$' + hex2(sw >>> 8) + ':' + hex2(sw);
   }
 
   /**
    * Boots the complete Nexus 7 browser demo player.
    * @param {{ assetsBaseUrl?: string }} [options]
    */
-  async function bootNexus7Demo(options = {}) {
-    const root = ensureStylesAndDom();
-    const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('nexus7-canvas'));
-    const overlay = document.getElementById('nexus7-overlay');
-    const startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('nexus7-start-btn'));
-    const hud = document.getElementById('nexus7-hud');
-    const syncEl = document.getElementById('nexus7-sync');
-    const selectEl = /** @type {HTMLSelectElement} */ (document.getElementById('nexus7-stage-select'));
-    const prevBtn = document.getElementById('nexus7-prev');
-    const nextBtn = document.getElementById('nexus7-next');
-    const pauseBtn = document.getElementById('nexus7-pause');
-    const muteBtn = document.getElementById('nexus7-mute');
-    const fsBtn = document.getElementById('nexus7-fs');
+  function bootNexus7Demo(options) {
+    if (options === undefined) options = {};
+    var root = ensureStylesAndDom();
+    var stage = document.getElementById('nexus7-stage');
+    var canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('nexus7-canvas'));
+    var overlay = document.getElementById('nexus7-overlay');
+    var startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('nexus7-start-btn'));
+    var hud = document.getElementById('nexus7-hud');
+    var syncEl = document.getElementById('nexus7-sync');
+    var selectEl = /** @type {HTMLSelectElement} */ (document.getElementById('nexus7-stage-select'));
+    var prevBtn = document.getElementById('nexus7-prev');
+    var nextBtn = document.getElementById('nexus7-next');
+    var pauseBtn = document.getElementById('nexus7-pause');
+    var muteBtn = document.getElementById('nexus7-mute');
+    var fsBtn = document.getElementById('nexus7-fs');
+
+    // Legacy CSS fallback (iOS 9–11 Safari) when CSS `min()` is unsupported:
+    // compute exact 4:3 stage size in JS on resize / orientationchange.
+    var hasCssMin = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
+      CSS.supports('width', 'min(1px, 2px)');
+    function fitLegacyStage() {
+      if (hasCssMin || !stage) return;
+      var vw = window.innerWidth || document.documentElement.clientWidth;
+      var vh = window.innerHeight || document.documentElement.clientHeight;
+      var w = Math.min(vw, (vh * 4) / 3);
+      var h = Math.min(vh, (vw * 3) / 4);
+      stage.style.width = Math.floor(w) + 'px';
+      stage.style.height = Math.floor(h) + 'px';
+    }
+    if (!hasCssMin) {
+      fitLegacyStage();
+      window.addEventListener('resize', fitLegacyStage);
+      window.addEventListener('orientationchange', fitLegacyStage);
+    }
 
     canvas.width = CANVAS_W;
     canvas.height = CANVAS_H;
-    const ctx2d = canvas.getContext('2d', { alpha: false });
-    const imgData = ctx2d.createImageData(CANVAS_W, CANVAS_H);
-    const fb32 = new Uint32Array(imgData.data.buffer);
+    var ctx2d = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+    var imgData = ctx2d.createImageData(CANVAS_W, CANVAS_H);
+    var fb32 = new Uint32Array(imgData.data.buffer);
     fb32.fill(0xFF000000);
     ctx2d.putImageData(imgData, 0, 0);
 
     // Populate 18-stage jump selector (hidden behind `H`)
     selectEl.innerHTML = '';
-    for (let i = 0; i < STAGE_MENU.length; i++) {
-      const opt = document.createElement('option');
-      opt.value = STAGE_MENU[i].id;
-      opt.textContent = STAGE_MENU[i].label;
+    for (var si = 0; si < STAGE_MENU.length; si++) {
+      var opt = document.createElement('option');
+      opt.value = STAGE_MENU[si].id;
+      opt.textContent = STAGE_MENU[si].label;
       selectEl.appendChild(opt);
     }
 
-    // Load all 56 assets (embedded top-of-file gzip pack or modular dev fetch)
-    const baseUrl = options.assetsBaseUrl || '../assets/';
-    const assets = await loadAllAssets(baseUrl);
+    var baseUrl = options.assetsBaseUrl || '../assets/';
+    return loadAllAssets(baseUrl).then(function (assets) {
+      var engine = new DemoEngine(assets);
+      var vblQueue = [];
+      var audio = new WebAudioDriver(assets['nexus7.mod'], function (sw) {
+        vblQueue.push(sw);
+      });
 
-    const engine = new DemoEngine(assets);
-    const vblQueue = [];
-    const audio = new WebAudioDriver(assets['nexus7.mod'], (sw) => {
-      vblQueue.push(sw);
-    });
+      startBtn.disabled = false;
 
-    startBtn.disabled = false;
+      var reqFsFn = root.requestFullscreen || root.webkitRequestFullscreen || null;
 
-    const reqFsFn = root.requestFullscreen || root.webkitRequestFullscreen || null;
-
-    // iPhone Safari does not expose `Element.requestFullscreen()` on `<div>`/`<canvas>`,
-    // only `HTMLVideoElement.webkitEnterFullscreen()`. Pre-arm a muted 4:3 (`640×480`)
-    // offscreen mirror canvas + `<video>` stream so `START` can trigger native iOS
-    // fullscreen synchronously inside the tap gesture without distorting 2.5:1 pixels.
-    let iosMirrorCanvas = null;
-    let iosMirrorCtx = null;
-    let iosVideo = null;
-    if (!reqFsFn && typeof HTMLVideoElement !== 'undefined' &&
-        typeof HTMLVideoElement.prototype.webkitEnterFullscreen === 'function' &&
-        typeof canvas.captureStream === 'function') {
-      try {
-        iosMirrorCanvas = document.createElement('canvas');
-        iosMirrorCanvas.width = 640;
-        iosMirrorCanvas.height = 480;
-        iosMirrorCtx = iosMirrorCanvas.getContext('2d', { alpha: false });
-        iosMirrorCtx.imageSmoothingEnabled = false;
-        iosMirrorCtx.fillStyle = '#000';
-        iosMirrorCtx.fillRect(0, 0, 640, 480);
-
-        iosVideo = document.createElement('video');
-        iosVideo.muted = true;
-        iosVideo.playsInline = true;
-        iosVideo.setAttribute('playsinline', '');
-        iosVideo.setAttribute('webkit-playsinline', '');
-        iosVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:0;';
-        iosVideo.srcObject = iosMirrorCanvas.captureStream(50);
-        document.body.appendChild(iosVideo);
-        iosVideo.play().catch(() => {});
-      } catch (_) {
-        iosMirrorCanvas = null;
-        iosMirrorCtx = null;
-        iosVideo = null;
-      }
-    }
-
-    function presentFrame() {
-      ctx2d.putImageData(imgData, 0, 0);
-      if (iosMirrorCtx) {
-        iosMirrorCtx.imageSmoothingEnabled = false;
-        iosMirrorCtx.drawImage(canvas, 0, 0, 640, 480);
-      }
-    }
-
-    function enterBestFullscreen() {
-      if (reqFsFn) {
+      // iPhone Safari does not expose `Element.requestFullscreen()` on `<div>`/`<canvas>`,
+      // only `HTMLVideoElement.webkitEnterFullscreen()`. Pre-arm a muted 4:3 (`640×480`)
+      // offscreen mirror canvas + `<video>` stream when `captureStream` is available.
+      var iosMirrorCanvas = null;
+      var iosMirrorCtx = null;
+      var iosVideo = null;
+      if (!reqFsFn && typeof HTMLVideoElement !== 'undefined' &&
+          typeof HTMLVideoElement.prototype.webkitEnterFullscreen === 'function' &&
+          typeof canvas.captureStream === 'function') {
         try {
-          const res = reqFsFn.call(root);
-          if (res && typeof res.catch === 'function') res.catch(() => {});
-        } catch (_) {}
-        return;
+          iosMirrorCanvas = document.createElement('canvas');
+          iosMirrorCanvas.width = 640;
+          iosMirrorCanvas.height = 480;
+          iosMirrorCtx = iosMirrorCanvas.getContext('2d', { alpha: false }) || iosMirrorCanvas.getContext('2d');
+          iosMirrorCtx.imageSmoothingEnabled = false;
+          iosMirrorCtx.fillStyle = '#000';
+          iosMirrorCtx.fillRect(0, 0, 640, 480);
+
+          iosVideo = document.createElement('video');
+          iosVideo.muted = true;
+          iosVideo.playsInline = true;
+          iosVideo.setAttribute('playsinline', '');
+          iosVideo.setAttribute('webkit-playsinline', '');
+          iosVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:0;';
+          iosVideo.srcObject = iosMirrorCanvas.captureStream(50);
+          document.body.appendChild(iosVideo);
+          var playP = iosVideo.play();
+          if (playP && typeof playP.catch === 'function') playP.catch(function () {});
+        } catch (_) {
+          iosMirrorCanvas = null;
+          iosMirrorCtx = null;
+          iosVideo = null;
+        }
       }
-      if (iosVideo && typeof iosVideo.webkitEnterFullscreen === 'function') {
-        try {
-          if (iosVideo.paused) iosVideo.play().catch(() => {});
-          if (iosVideo.readyState >= 1) {
-            iosVideo.webkitEnterFullscreen();
-          } else {
-            iosVideo.addEventListener('loadedmetadata', () => {
-              try { iosVideo.webkitEnterFullscreen(); } catch (_) {}
-            }, { once: true });
-          }
-        } catch (_) {}
+
+      function presentFrame() {
+        ctx2d.putImageData(imgData, 0, 0);
+        if (iosMirrorCtx) {
+          iosMirrorCtx.imageSmoothingEnabled = false;
+          iosMirrorCtx.drawImage(canvas, 0, 0, 640, 480);
+        }
       }
-    }
 
-    if (fsBtn && !reqFsFn && !iosVideo) {
-      fsBtn.style.display = 'none';
-    }
-
-    let starting = false;
-    let started = false;
-    let hudVisible = false;
-    let rafId = 0;
-    let cursorTimer = 0;
-    let wakeLock = null;
-
-    async function requestWakeLock() {
-      if (typeof navigator === 'undefined' || !navigator.wakeLock) return;
-      try {
-        wakeLock = await navigator.wakeLock.request('screen');
-        wakeLock.addEventListener('release', () => { wakeLock = null; });
-      } catch (_) {}
-    }
-
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && (starting || started) && !engine.paused) {
-        requestWakeLock();
-      }
-    });
-
-    function hideCursorNow() {
-      if (cursorTimer) {
-        clearTimeout(cursorTimer);
-        cursorTimer = 0;
-      }
-      if (!hudVisible) {
-        document.body.classList.add('n7-hide-cursor');
-      }
-    }
-
-    function showCursorBriefly() {
-      document.body.classList.remove('n7-hide-cursor');
-      if (cursorTimer) clearTimeout(cursorTimer);
-      if ((starting || started) && !hudVisible) {
-        cursorTimer = setTimeout(hideCursorNow, CURSOR_IDLE_HIDE_MS);
-      }
-    }
-
-    // Hide mouse cursor immediately once movement stops during playback/pre-roll
-    window.addEventListener('mousemove', () => {
-      if (starting || started) showCursorBriefly();
-    }, { passive: true });
-    window.addEventListener('mousedown', () => {
-      if ((starting || started) && !hudVisible) hideCursorNow();
-    }, { passive: true });
-
-    function activeMenuIndex() {
-      const st = engine.prevStage;
-      if (st === 'part8_void' && engine.part8.inPhaseB) {
-        return STAGE_MENU.findIndex((s) => s.id === 'part8_percept');
-      }
-      if (st === 'part11_morph' && engine.part11.isSpherePhase) {
-        return STAGE_MENU.findIndex((s) => s.id === 'part11_ball');
-      }
-      return STAGE_MENU.findIndex((s) => s.id === st);
-    }
-
-    function updateHud() {
-      syncEl.textContent = formatSyncWord(engine.syncWord());
-      const idx = activeMenuIndex();
-      if (idx >= 0 && selectEl.selectedIndex !== idx) {
-        selectEl.selectedIndex = idx;
-      }
-      pauseBtn.textContent = engine.paused ? 'Resume' : 'Pause';
-      muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
-    }
-
-    function jumpToStageId(id) {
-      vblQueue.length = 0;
-      const { pos, row } = engine.jumpToStage(id);
-      if (started) audio.seek(pos, row);
-      engine.render(fb32, CANVAS_W, CANVAS_H);
-      presentFrame();
-      updateHud();
-    }
-
-    function stepStage(delta) {
-      const cur = Math.max(0, activeMenuIndex());
-      const next = Math.max(0, Math.min(STAGE_MENU.length - 1, cur + delta));
-      jumpToStageId(STAGE_MENU[next].id);
-    }
-
-    function togglePause() {
-      if (!started) return;
-      engine.paused = !engine.paused;
-      audio.setPaused(engine.paused);
-      if (engine.paused) vblQueue.length = 0;
-      updateHud();
-    }
-
-    function toggleHud() {
-      hudVisible = !hudVisible;
-      hud.classList.toggle('hidden', !hudVisible);
-      if (hudVisible) {
-        document.body.classList.remove('n7-hide-cursor');
-        if (cursorTimer) { clearTimeout(cursorTimer); cursorTimer = 0; }
-        updateHud();
-      } else if (starting || started) {
-        hideCursorNow();
-      }
-    }
-
-    function toggleFullscreen() {
-      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-      if (!fsEl) {
-        enterBestFullscreen();
-      } else {
-        const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
-        if (exitFn) {
+      function enterBestFullscreen() {
+        if (reqFsFn) {
           try {
-            const res = exitFn.call(document);
-            if (res && typeof res.catch === 'function') res.catch(() => {});
+            var res = reqFsFn.call(root);
+            if (res && typeof res.catch === 'function') res.catch(function () {});
+          } catch (_) {}
+          return;
+        }
+        if (iosVideo && typeof iosVideo.webkitEnterFullscreen === 'function') {
+          try {
+            if (iosVideo.paused) {
+              var p = iosVideo.play();
+              if (p && typeof p.catch === 'function') p.catch(function () {});
+            }
+            if (iosVideo.readyState >= 1) {
+              iosVideo.webkitEnterFullscreen();
+            } else {
+              iosVideo.addEventListener('loadedmetadata', function onMeta() {
+                iosVideo.removeEventListener('loadedmetadata', onMeta);
+                try { iosVideo.webkitEnterFullscreen(); } catch (_) {}
+              });
+            }
           } catch (_) {}
         }
       }
-    }
 
-    function renderLoop() {
-      rafId = requestAnimationFrame(renderLoop);
-      if (!started || engine.paused) return;
+      if (fsBtn && !reqFsFn && !iosVideo) {
+        fsBtn.style.display = 'none';
+      }
 
-      if (vblQueue.length > 0) {
-        let count = vblQueue.length;
-        if (count > 12) {
-          vblQueue.splice(0, count - 4);
-          count = vblQueue.length;
+      var starting = false;
+      var started = false;
+      var hudVisible = false;
+      var rafId = 0;
+      var cursorTimer = 0;
+      var wakeLock = null;
+
+      function requestWakeLock() {
+        if (typeof navigator === 'undefined' || !navigator.wakeLock) return;
+        try {
+          navigator.wakeLock.request('screen').then(function (wl) {
+            wakeLock = wl;
+            wakeLock.addEventListener('release', function () { wakeLock = null; });
+          }, function () {});
+        } catch (_) {}
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && (starting || started) && !engine.paused) {
+          requestWakeLock();
         }
-        for (let i = 0; i < count; i++) {
-          engine.stepVbl(vblQueue[i]);
+      });
+
+      function hideCursorNow() {
+        if (cursorTimer) {
+          clearTimeout(cursorTimer);
+          cursorTimer = 0;
         }
+        if (!hudVisible) {
+          document.body.classList.add('n7-hide-cursor');
+        }
+      }
+
+      function showCursorBriefly() {
+        document.body.classList.remove('n7-hide-cursor');
+        if (cursorTimer) clearTimeout(cursorTimer);
+        if ((starting || started) && !hudVisible) {
+          cursorTimer = setTimeout(hideCursorNow, CURSOR_IDLE_HIDE_MS);
+        }
+      }
+
+      window.addEventListener('mousemove', function () {
+        if (starting || started) showCursorBriefly();
+      });
+      window.addEventListener('mousedown', function () {
+        if ((starting || started) && !hudVisible) hideCursorNow();
+      });
+
+      function findMenuIndexById(id) {
+        for (var i = 0; i < STAGE_MENU.length; i++) {
+          if (STAGE_MENU[i].id === id) return i;
+        }
+        return -1;
+      }
+
+      function activeMenuIndex() {
+        var st = engine.prevStage;
+        if (st === 'part8_void' && engine.part8.inPhaseB) return findMenuIndexById('part8_percept');
+        if (st === 'part11_morph' && engine.part11.isSpherePhase) return findMenuIndexById('part11_ball');
+        return findMenuIndexById(st);
+      }
+
+      function updateHud() {
+        syncEl.textContent = formatSyncWord(engine.syncWord());
+        var idx = activeMenuIndex();
+        if (idx >= 0 && selectEl.selectedIndex !== idx) {
+          selectEl.selectedIndex = idx;
+        }
+        pauseBtn.textContent = engine.paused ? 'Resume' : 'Pause';
+        muteBtn.textContent = audio.muted ? 'Unmute' : 'Mute';
+      }
+
+      function jumpToStageId(id) {
         vblQueue.length = 0;
-
+        var target = engine.jumpToStage(id);
+        if (started) audio.seek(target.pos, target.row);
         engine.render(fb32, CANVAS_W, CANVAS_H);
         presentFrame();
-        if (hudVisible) updateHud();
-      }
-    }
-
-    async function startDemo() {
-      if (starting || started) return;
-      starting = true;
-
-      // Immediately drop to pure black & hide cursor on press.
-      // Kick off Web Audio unlock AND fullscreen synchronously in the SAME tap
-      // gesture before awaiting anything so neither iOS Safari nor Chrome rejects them.
-      overlay.classList.add('hidden');
-      fb32.fill(0xFF000000);
-      presentFrame();
-      hideCursorNow();
-
-      const t0 = performance.now();
-      vblQueue.length = 0;
-      const audioInitPromise = audio.start(0, 0, true);
-      enterBestFullscreen();
-
-      try {
-        await audioInitPromise;
-      } catch (err) {
-        starting = false;
-        overlay.classList.remove('hidden');
-        document.body.classList.remove('n7-hide-cursor');
-        console.error('[Nexus7] Audio init failed:', err);
-        return;
+        updateHud();
       }
 
-      // Keep mobile screens awake for the full ~5-minute demo
-      requestWakeLock();
-
-      // Exact 5-second black pause before demo begins
-      const waitMs = Math.max(0, START_PAUSE_MS - (performance.now() - t0));
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-
-      vblQueue.length = 0;
-      audio.setPaused(false);
-      started = true;
-      engine.render(fb32, CANVAS_W, CANVAS_H);
-      presentFrame();
-      if (hudVisible) updateHud();
-      if (!rafId) rafId = requestAnimationFrame(renderLoop);
-    }
-
-    // UI event bindings
-    startBtn.addEventListener('click', (e) => { e.stopPropagation(); startDemo(); });
-    selectEl.addEventListener('change', () => { jumpToStageId(selectEl.value); selectEl.blur(); });
-    prevBtn.addEventListener('click', () => stepStage(-1));
-    nextBtn.addEventListener('click', () => stepStage(1));
-    pauseBtn.addEventListener('click', togglePause);
-    muteBtn.addEventListener('click', () => { audio.setMuted(!audio.muted); updateHud(); });
-    fsBtn.addEventListener('click', toggleFullscreen);
-
-    window.addEventListener('keydown', (ev) => {
-      if (!starting && !started && (ev.code === 'Enter' || ev.code === 'Space')) {
-        ev.preventDefault();
-        startDemo();
-        return;
+      function stepStage(delta) {
+        var cur = Math.max(0, activeMenuIndex());
+        var next = Math.max(0, Math.min(STAGE_MENU.length - 1, cur + delta));
+        jumpToStageId(STAGE_MENU[next].id);
       }
-      if (ev.target && ev.target.tagName === 'SELECT') return;
 
-      switch (ev.code) {
-        case 'Space':
+      function togglePause() {
+        if (!started) return;
+        engine.paused = !engine.paused;
+        audio.setPaused(engine.paused);
+        if (engine.paused) vblQueue.length = 0;
+        updateHud();
+      }
+
+      function toggleHud() {
+        hudVisible = !hudVisible;
+        if (hudVisible) {
+          hud.classList.remove('hidden');
+          document.body.classList.remove('n7-hide-cursor');
+          if (cursorTimer) { clearTimeout(cursorTimer); cursorTimer = 0; }
+          updateHud();
+        } else {
+          hud.classList.add('hidden');
+          if (starting || started) hideCursorNow();
+        }
+      }
+
+      function toggleFullscreen() {
+        var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+        if (!fsEl) {
+          enterBestFullscreen();
+        } else {
+          var exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+          if (exitFn) {
+            try {
+              var res = exitFn.call(document);
+              if (res && typeof res.catch === 'function') res.catch(function () {});
+            } catch (_) {}
+          }
+        }
+      }
+
+      function renderLoop() {
+        rafId = requestAnimationFrame(renderLoop);
+        if (!started || engine.paused) return;
+
+        if (vblQueue.length > 0) {
+          var count = vblQueue.length;
+          if (count > 12) {
+            vblQueue.splice(0, count - 4);
+            count = vblQueue.length;
+          }
+          for (var i = 0; i < count; i++) {
+            engine.stepVbl(vblQueue[i]);
+          }
+          vblQueue.length = 0;
+
+          engine.render(fb32, CANVAS_W, CANVAS_H);
+          presentFrame();
+          if (hudVisible) updateHud();
+        }
+      }
+
+      function startDemo() {
+        if (starting || started) return;
+        starting = true;
+
+        overlay.classList.add('hidden');
+        fb32.fill(0xFF000000);
+        presentFrame();
+        hideCursorNow();
+
+        var t0 = nowMs();
+        vblQueue.length = 0;
+        var audioInitPromise = audio.start(0, 0, true);
+        enterBestFullscreen();
+
+        audioInitPromise.then(function () {
+          requestWakeLock();
+          var waitMs = Math.max(0, START_PAUSE_MS - (nowMs() - t0));
+          setTimeout(function () {
+            vblQueue.length = 0;
+            audio.setPaused(false);
+            started = true;
+            engine.render(fb32, CANVAS_W, CANVAS_H);
+            presentFrame();
+            if (hudVisible) updateHud();
+            if (!rafId) rafId = requestAnimationFrame(renderLoop);
+          }, waitMs);
+        }, function (err) {
+          starting = false;
+          overlay.classList.remove('hidden');
+          document.body.classList.remove('n7-hide-cursor');
+          console.error('[Nexus7] Audio init failed:', err);
+        });
+      }
+
+      // UI event bindings
+      startBtn.addEventListener('click', function (e) { e.stopPropagation(); startDemo(); });
+      selectEl.addEventListener('change', function () { jumpToStageId(selectEl.value); selectEl.blur(); });
+      prevBtn.addEventListener('click', function () { stepStage(-1); });
+      nextBtn.addEventListener('click', function () { stepStage(1); });
+      pauseBtn.addEventListener('click', togglePause);
+      muteBtn.addEventListener('click', function () { audio.setMuted(!audio.muted); updateHud(); });
+      fsBtn.addEventListener('click', toggleFullscreen);
+
+      window.addEventListener('keydown', function (ev) {
+        var code = ev.code || '';
+        var kc = ev.keyCode || 0;
+        if (!starting && !started && (code === 'Enter' || code === 'Space' || kc === 13 || kc === 32)) {
+          ev.preventDefault();
+          startDemo();
+          return;
+        }
+        if (ev.target && ev.target.tagName === 'SELECT') return;
+
+        if (code === 'Space' || kc === 32) {
           ev.preventDefault();
           togglePause();
-          break;
-        case 'KeyH':
+        } else if (code === 'KeyH' || kc === 72) {
           toggleHud();
-          break;
-        case 'KeyF':
+        } else if (code === 'KeyF' || kc === 70) {
           toggleFullscreen();
-          break;
-        case 'KeyM':
+        } else if (code === 'KeyM' || kc === 77) {
           audio.setMuted(!audio.muted);
           updateHud();
-          break;
-        case 'KeyR':
+        } else if (code === 'KeyR' || kc === 82) {
           if (started) jumpToStageId('part1_intro');
-          break;
-        case 'BracketLeft':
-        case 'ArrowLeft':
+        } else if (code === 'BracketLeft' || code === 'ArrowLeft' || kc === 219 || kc === 37) {
           if (started) stepStage(-1);
-          break;
-        case 'BracketRight':
-        case 'ArrowRight':
+        } else if (code === 'BracketRight' || code === 'ArrowRight' || kc === 221 || kc === 39) {
           if (started) stepStage(1);
-          break;
-      }
-    });
+        }
+      });
 
-    return { engine, audio, jumpToStageId };
+      return { engine: engine, audio: audio, jumpToStageId: jumpToStageId };
+    });
   }
 
-  // Auto-boot in browser environments unless disabled via `globalThis.__NEXUS7_NO_AUTOBOOT__`
-  if (typeof document !== 'undefined' && !globalThis.__NEXUS7_NO_AUTOBOOT__) {
+  // Auto-boot in browser environments unless disabled via `__NEXUS7_NO_AUTOBOOT__`
+  if (typeof document !== 'undefined' && !(_G && _G.__NEXUS7_NO_AUTOBOOT__)) {
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => { bootNexus7Demo(); });
+      document.addEventListener('DOMContentLoaded', function () { bootNexus7Demo(); });
     } else {
       bootNexus7Demo();
     }
   }
-    return { bootNexus7Demo };
+    return { bootNexus7Demo: bootNexus7Demo };
   })();
+  var bootNexus7Demo = __mod19.bootNexus7Demo;
 
   // Expose clean programmatic API for host pages and headless verification
-  globalThis.Nexus7Demo = Object.freeze({
-    ASSET_MANIFEST,
-    ActiveStage,
-    STAGE_MENU,
-    ModPlayer,
-    DemoEngine,
-    WebAudioDriver,
-    loadAllAssets,
-    unpackEmbeddedAssets,
-    bootNexus7Demo,
+  __root.Nexus7Demo = Object.freeze({
+    ASSET_MANIFEST: ASSET_MANIFEST,
+    ActiveStage: ActiveStage,
+    STAGE_MENU: STAGE_MENU,
+    ModPlayer: ModPlayer,
+    DemoEngine: DemoEngine,
+    WebAudioDriver: WebAudioDriver,
+    gunzipBytesSync: gunzipBytesSync,
+    loadAllAssets: loadAllAssets,
+    unpackEmbeddedAssets: unpackEmbeddedAssets,
+    bootNexus7Demo: bootNexus7Demo,
   });
 })();
