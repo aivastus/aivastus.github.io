@@ -104,9 +104,292 @@
     : (typeof window !== 'undefined' ? window : self);
 
   /* ==========================================================================
-   * MODULE: web/js/assets.js
+   * MODULE: web/js/engine/fixed.js
    * ========================================================================== */
   var __mod0 = (function () {
+  /**
+   * ============================================================================
+   * Nexus 7 — Shared 68020 Fixed-Point Math, Sine LUT, & Pixel Packing Helpers
+   * ============================================================================
+   *
+   * CODER FOLKLORE — HOW A 14 MHz 68EC020 DID REAL-TIME 3D WITHOUT AN FPU
+   * ----------------------------------------------------------------------------
+   * A stock Amiga 1200 shipped with a Motorola 68EC020 at 14.1875 MHz and ZERO
+   * floating-point hardware (`muls.w` took ~28 cycles, `divs.w` took ~56+ cycles).
+   * To run real-time 3D rotation, Gouraud shading, bicubic warping, and voxel
+   * raycasting at 50 Hz PAL, Andromeda's master bootstrap (`00_player.bin + 0xfb0`)
+   * delta-decoded ONE shared 2,560-entry Q8.8 signed sine table into Fast/Chip RAM
+   * (`hunk1 + $b6b88`) and passed its pointer to every demo part via `$14(a0)`.
+   *
+   *   1. Why 2,560 entries instead of 2,048?
+   *      `2048 + 512 = 2560`. Because a quarter-turn (90°) is 512 entries,
+   *      `cos(a)` is literally `SIN_LUT[(a & 0x7FF) + 512]` — zero wrapping
+   *      branches in the inner loop!
+   *   2. Zero-multiply 3×3 Euler matrices:
+   *      Across Parts 5, 11, 13, and 14, you'll see wild chains of `d0..d6`
+   *      angle sums/differences feeding `sinQ8`/`cosQ8`. That's the classic
+   *      demoscene Werner/prosthaphaeresis trig trick:
+   *        `cos(a) * cos(b) = (cos(a + b) + cos(a - b)) >> 1`
+   *      building an entire 3×3 Q8 rotation matrix using ONLY additions,
+   *      subtractions, and 1-bit arithmetic shifts — ZERO `muls` instructions!
+   *   3. Why `divTrunc` (`(a / b) | 0`) instead of `Math.floor(a / b)`?
+   *      68020 `divs.w` truncates toward ZERO (`-7 / 2 = -3`), whereas JS
+   *      `Math.floor` rounds toward `-Infinity` (`-4`). Getting signed division
+   *      semantics exact is mandatory for bit-exact 3D projection and scanlines.
+   *   4. Canvas2D pixel packing (`0xAABBGGRR`):
+   *      Browser `ImageData` wraps a little-endian `Uint8ClampedArray` `[R,G,B,A]`,
+   *      so writing a `Uint32Array` view requires ABGR (`0xFF000000 | B<<16 | G<<8 | R`).
+   *      Pre-packing every AGA palette into ABGR32 lets every scanline blit write
+   *      one native 32-bit word per pixel with zero per-pixel channel swizzling.
+   */
+
+  // Minimal ES5 polyfills for legacy browsers (iOS 7.1.2–9 Safari):
+  // `TypedArray.prototype.fill`, `Math.trunc`, `Math.imul`, and minimal `Promise`.
+  // Modern browsers already provide all of these natively and skip them completely.
+  (function () {
+    var _g = typeof globalThis !== 'undefined'
+      ? globalThis
+      : (typeof window !== 'undefined' ? window : self);
+
+    if (typeof Math.trunc !== 'function') {
+      Math.trunc = function (x) { return x < 0 ? Math.ceil(x) : Math.floor(x); };
+    }
+    if (typeof Math.imul !== 'function') {
+      Math.imul = function (a, b) {
+        var ah = (a >>> 16) & 0xFFFF;
+        var al = a & 0xFFFF;
+        var bh = (b >>> 16) & 0xFFFF;
+        var bl = b & 0xFFFF;
+        return ((al * bl) + (((ah * bl + al * bh) << 16) >>> 0)) | 0;
+      };
+    }
+
+    var ctors = [
+      typeof Uint8Array !== 'undefined' ? Uint8Array : null,
+      typeof Uint16Array !== 'undefined' ? Uint16Array : null,
+      typeof Uint32Array !== 'undefined' ? Uint32Array : null,
+      typeof Int8Array !== 'undefined' ? Int8Array : null,
+      typeof Int16Array !== 'undefined' ? Int16Array : null,
+      typeof Int32Array !== 'undefined' ? Int32Array : null,
+      typeof Float32Array !== 'undefined' ? Float32Array : null,
+    ];
+    function polyFill(val, start, end) {
+      var len = this.length;
+      var s = start === undefined ? 0 : (start < 0 ? Math.max(len + start, 0) : Math.min(start, len));
+      var e = end === undefined ? len : (end < 0 ? Math.max(len + end, 0) : Math.min(end, len));
+      for (var i = s; i < e; i++) this[i] = val;
+      return this;
+    }
+    for (var i = 0; i < ctors.length; i++) {
+      if (ctors[i] && typeof ctors[i].prototype.fill !== 'function') {
+        ctors[i].prototype.fill = polyFill;
+      }
+    }
+
+    if (typeof _g.Promise !== 'function') {
+      var MiniPromise = function (executor) {
+        var self = this;
+        self._state = 0; // 0=pending, 1=fulfilled, 2=rejected
+        self._val = undefined;
+        self._cbs = [];
+        function settle(st, v) {
+          if (self._state !== 0) return;
+          if (st === 1 && v && (typeof v === 'object' || typeof v === 'function') && typeof v.then === 'function') {
+            v.then(function (r) { settle(1, r); }, function (e) { settle(2, e); });
+            return;
+          }
+          self._state = st;
+          self._val = v;
+          var list = self._cbs;
+          self._cbs = [];
+          for (var j = 0; j < list.length; j++) handle(list[j]);
+        }
+        function handle(cb) {
+          if (self._state === 0) {
+            self._cbs.push(cb);
+            return;
+          }
+          var fn = self._state === 1 ? cb.ok : cb.err;
+          if (typeof fn !== 'function') {
+            if (self._state === 1) cb.res(self._val);
+            else cb.rej(self._val);
+            return;
+          }
+          try { cb.res(fn(self._val)); } catch (ex) { cb.rej(ex); }
+        }
+        self._handle = handle;
+        try {
+          executor(function (v) { settle(1, v); }, function (e) { settle(2, e); });
+        } catch (ex) {
+          settle(2, ex);
+        }
+      };
+      MiniPromise.prototype.then = function (onOk, onErr) {
+        var self = this;
+        return new MiniPromise(function (res, rej) {
+          self._handle({ ok: onOk, err: onErr, res: res, rej: rej });
+        });
+      };
+      MiniPromise.prototype['catch'] = function (onErr) {
+        return this.then(null, onErr);
+      };
+      MiniPromise.resolve = function (v) {
+        return v instanceof MiniPromise ? v : new MiniPromise(function (res) { res(v); });
+      };
+      MiniPromise.reject = function (e) {
+        return new MiniPromise(function (_, rej) { rej(e); });
+      };
+      MiniPromise.all = function (arr) {
+        return new MiniPromise(function (res, rej) {
+          var out = new Array(arr.length);
+          var rem = arr.length;
+          if (rem === 0) { res(out); return; }
+          for (var k = 0; k < arr.length; k++) {
+            (function (idx) {
+              MiniPromise.resolve(arr[idx]).then(function (v) {
+                out[idx] = v;
+                if (--rem === 0) res(out);
+              }, rej);
+            })(k);
+          }
+        });
+      };
+      _g.Promise = MiniPromise;
+    }
+  })();
+
+  var SIN_PERIOD = 2048;
+  var SIN_MASK = SIN_PERIOD - 1;
+  var SIN_TABLE_LEN = 2560; // 2048 + 512 so cos(x) = sin[x + 512]
+
+  /** @type {Int16Array} Populated once by `initFixedLut(assets['sin_lut.bin'])`. */
+  var SIN_LUT = new Int16Array(SIN_TABLE_LEN);
+
+  /**
+   * Loads the exact 2560-entry Q8.8 sine table (`[-256, +256]`) from `sin_lut.bin`.
+   * @param {Uint8Array} bytes - Exact 5120-byte `assets/sin_lut.bin` buffer.
+   */
+  function initFixedLut(bytes) {
+    if (bytes.byteLength !== SIN_TABLE_LEN * 2) {
+      throw new Error('sin_lut.bin must be ' + (SIN_TABLE_LEN * 2) + ' bytes, got ' + bytes.byteLength);
+    }
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var lut = new Int16Array(SIN_TABLE_LEN);
+    for (var i = 0; i < SIN_TABLE_LEN; i++) {
+      lut[i] = view.getInt16(i * 2, true);
+    }
+    SIN_LUT = lut;
+  }
+
+  /** Exact Q8 sine in `[-256, +256]` for a 2048-period angle index. */
+  function sinQ8(angle) {
+    return SIN_LUT[angle & SIN_MASK];
+  }
+
+  /** Exact Q8 cosine in `[-256, +256]` for a 2048-period angle index. */
+  function cosQ8(angle) {
+    return SIN_LUT[(angle & SIN_MASK) + 512];
+  }
+
+  /** Packs 8-bit `(r, g, b)` into little-endian Canvas2D `Uint32Array` (`0xAABBGGRR`). */
+  function packAbgr(r, g, b) {
+    return (0xFF000000 | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF)) >>> 0;
+  }
+
+  /** Converts a `0xFFRRGGBB` (or `0x00RRGGBB`) word into little-endian `0xAABBGGRR`. */
+  function xrgbToAbgr(xrgb) {
+    return (
+      0xFF000000 |
+      ((xrgb & 0xFF) << 16) |
+      (xrgb & 0x0000FF00) |
+      ((xrgb >>> 16) & 0xFF)
+    ) >>> 0;
+  }
+
+  /** Extracts `(r, g, b)` components from a packed `0xAABBGGRR` pixel. */
+  function abgrR(c) { return c & 0xFF; }
+  function abgrG(c) { return (c >>> 8) & 0xFF; }
+  function abgrB(c) { return (c >>> 16) & 0xFF; }
+
+  /** Signed integer truncating division matching 68020 `divs` / Zig `@divTrunc`. */
+  function divTrunc(a, b) {
+    return (a / b) | 0;
+  }
+
+  /** Clamps integer `v` into `[lo, hi]`. */
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  /** Integer floor square root matching Zig `std.math.sqrt` for non-negative values. */
+  function isqrt(v) {
+    if (v <= 0) return 0;
+    return Math.floor(Math.sqrt(v)) | 0;
+  }
+
+  /** Binary readers over raw `Uint8Array` buffers (matching Zig `std.mem.readInt`). */
+  function readU16LE(bytes, off) {
+    return bytes[off] | (bytes[off + 1] << 8);
+  }
+
+  function readI16LE(bytes, off) {
+    var v = bytes[off] | (bytes[off + 1] << 8);
+    return v & 0x8000 ? v - 0x10000 : v;
+  }
+
+  function readU32LE(bytes, off) {
+    return (
+      bytes[off] |
+      (bytes[off + 1] << 8) |
+      (bytes[off + 2] << 16) |
+      (bytes[off + 3] << 24)
+    ) >>> 0;
+  }
+
+  function readI32LE(bytes, off) {
+    return (
+      bytes[off] |
+      (bytes[off + 1] << 8) |
+      (bytes[off + 2] << 16) |
+      (bytes[off + 3] << 24)
+    ) | 0;
+  }
+
+  function readU16BE(bytes, off) {
+    return (bytes[off] << 8) | bytes[off + 1];
+  }
+
+  function readI16BE(bytes, off) {
+    var v = (bytes[off] << 8) | bytes[off + 1];
+    return v & 0x8000 ? v - 0x10000 : v;
+  }
+
+  function readU32BE(bytes, off) {
+    return (
+      (bytes[off] << 24) |
+      (bytes[off + 1] << 16) |
+      (bytes[off + 2] << 8) |
+      bytes[off + 3]
+    ) >>> 0;
+  }
+
+  /** Reads `count` little-endian `u32` RGB24 colors into a packed ABGR32 `Uint32Array`. */
+  function readAbgrPalette(bytes, count, byteOffset) {
+    if (byteOffset === undefined) byteOffset = 0;
+    var pal = new Uint32Array(count);
+    for (var i = 0; i < count; i++) {
+      pal[i] = xrgbToAbgr(readU32LE(bytes, byteOffset + i * 4));
+    }
+    return pal;
+  }
+    return { SIN_PERIOD: SIN_PERIOD, SIN_MASK: SIN_MASK, SIN_TABLE_LEN: SIN_TABLE_LEN, SIN_LUT: SIN_LUT, initFixedLut: initFixedLut, sinQ8: sinQ8, cosQ8: cosQ8, packAbgr: packAbgr, xrgbToAbgr: xrgbToAbgr, abgrR: abgrR, abgrG: abgrG, abgrB: abgrB, divTrunc: divTrunc, clamp: clamp, isqrt: isqrt, readU16LE: readU16LE, readI16LE: readI16LE, readU32LE: readU32LE, readI32LE: readI32LE, readU16BE: readU16BE, readI16BE: readI16BE, readU32BE: readU32BE, readAbgrPalette: readAbgrPalette };
+  })();
+  var SIN_PERIOD = __mod0.SIN_PERIOD, SIN_MASK = __mod0.SIN_MASK, SIN_TABLE_LEN = __mod0.SIN_TABLE_LEN, SIN_LUT = __mod0.SIN_LUT, initFixedLut = __mod0.initFixedLut, sinQ8 = __mod0.sinQ8, cosQ8 = __mod0.cosQ8, packAbgr = __mod0.packAbgr, xrgbToAbgr = __mod0.xrgbToAbgr, abgrR = __mod0.abgrR, abgrG = __mod0.abgrG, abgrB = __mod0.abgrB, divTrunc = __mod0.divTrunc, clamp = __mod0.clamp, isqrt = __mod0.isqrt, readU16LE = __mod0.readU16LE, readI16LE = __mod0.readI16LE, readU32LE = __mod0.readU32LE, readI32LE = __mod0.readI32LE, readU16BE = __mod0.readU16BE, readI16BE = __mod0.readI16BE, readU32BE = __mod0.readU32BE, readAbgrPalette = __mod0.readAbgrPalette;
+
+  /* ==========================================================================
+   * MODULE: web/js/assets.js
+   * ========================================================================== */
+  var __mod1 = (function () {
   /**
    * Nexus 7 — Dual-Mode Asset Loader (Dev Fetch & Single-File Embedded Gzip Pack)
    *
@@ -504,201 +787,7 @@
   }
     return { ASSET_MANIFEST: ASSET_MANIFEST, gunzipBytesSync: gunzipBytesSync, unpackEmbeddedAssets: unpackEmbeddedAssets, loadAllAssets: loadAllAssets };
   })();
-  var ASSET_MANIFEST = __mod0.ASSET_MANIFEST, gunzipBytesSync = __mod0.gunzipBytesSync, unpackEmbeddedAssets = __mod0.unpackEmbeddedAssets, loadAllAssets = __mod0.loadAllAssets;
-
-  /* ==========================================================================
-   * MODULE: web/js/engine/fixed.js
-   * ========================================================================== */
-  var __mod1 = (function () {
-  /**
-   * ============================================================================
-   * Nexus 7 — Shared 68020 Fixed-Point Math, Sine LUT, & Pixel Packing Helpers
-   * ============================================================================
-   *
-   * CODER FOLKLORE — HOW A 14 MHz 68EC020 DID REAL-TIME 3D WITHOUT AN FPU
-   * ----------------------------------------------------------------------------
-   * A stock Amiga 1200 shipped with a Motorola 68EC020 at 14.1875 MHz and ZERO
-   * floating-point hardware (`muls.w` took ~28 cycles, `divs.w` took ~56+ cycles).
-   * To run real-time 3D rotation, Gouraud shading, bicubic warping, and voxel
-   * raycasting at 50 Hz PAL, Andromeda's master bootstrap (`00_player.bin + 0xfb0`)
-   * delta-decoded ONE shared 2,560-entry Q8.8 signed sine table into Fast/Chip RAM
-   * (`hunk1 + $b6b88`) and passed its pointer to every demo part via `$14(a0)`.
-   *
-   *   1. Why 2,560 entries instead of 2,048?
-   *      `2048 + 512 = 2560`. Because a quarter-turn (90°) is 512 entries,
-   *      `cos(a)` is literally `SIN_LUT[(a & 0x7FF) + 512]` — zero wrapping
-   *      branches in the inner loop!
-   *   2. Zero-multiply 3×3 Euler matrices:
-   *      Across Parts 5, 11, 13, and 14, you'll see wild chains of `d0..d6`
-   *      angle sums/differences feeding `sinQ8`/`cosQ8`. That's the classic
-   *      demoscene Werner/prosthaphaeresis trig trick:
-   *        `cos(a) * cos(b) = (cos(a + b) + cos(a - b)) >> 1`
-   *      building an entire 3×3 Q8 rotation matrix using ONLY additions,
-   *      subtractions, and 1-bit arithmetic shifts — ZERO `muls` instructions!
-   *   3. Why `divTrunc` (`(a / b) | 0`) instead of `Math.floor(a / b)`?
-   *      68020 `divs.w` truncates toward ZERO (`-7 / 2 = -3`), whereas JS
-   *      `Math.floor` rounds toward `-Infinity` (`-4`). Getting signed division
-   *      semantics exact is mandatory for bit-exact 3D projection and scanlines.
-   *   4. Canvas2D pixel packing (`0xAABBGGRR`):
-   *      Browser `ImageData` wraps a little-endian `Uint8ClampedArray` `[R,G,B,A]`,
-   *      so writing a `Uint32Array` view requires ABGR (`0xFF000000 | B<<16 | G<<8 | R`).
-   *      Pre-packing every AGA palette into ABGR32 lets every scanline blit write
-   *      one native 32-bit word per pixel with zero per-pixel channel swizzling.
-   */
-
-  // Polyfill `TypedArray.prototype.fill` for iOS 9 Safari (added in Safari 10).
-  // Modern browsers already have native `.fill()` and skip this loop completely.
-  (function () {
-    var ctors = [
-      typeof Uint8Array !== 'undefined' ? Uint8Array : null,
-      typeof Uint16Array !== 'undefined' ? Uint16Array : null,
-      typeof Uint32Array !== 'undefined' ? Uint32Array : null,
-      typeof Int8Array !== 'undefined' ? Int8Array : null,
-      typeof Int16Array !== 'undefined' ? Int16Array : null,
-      typeof Int32Array !== 'undefined' ? Int32Array : null,
-      typeof Float32Array !== 'undefined' ? Float32Array : null,
-    ];
-    function polyFill(val, start, end) {
-      var len = this.length;
-      var s = start === undefined ? 0 : (start < 0 ? Math.max(len + start, 0) : Math.min(start, len));
-      var e = end === undefined ? len : (end < 0 ? Math.max(len + end, 0) : Math.min(end, len));
-      for (var i = s; i < e; i++) this[i] = val;
-      return this;
-    }
-    for (var i = 0; i < ctors.length; i++) {
-      if (ctors[i] && typeof ctors[i].prototype.fill !== 'function') {
-        ctors[i].prototype.fill = polyFill;
-      }
-    }
-  })();
-
-  var SIN_PERIOD = 2048;
-  var SIN_MASK = SIN_PERIOD - 1;
-  var SIN_TABLE_LEN = 2560; // 2048 + 512 so cos(x) = sin[x + 512]
-
-  /** @type {Int16Array} Populated once by `initFixedLut(assets['sin_lut.bin'])`. */
-  var SIN_LUT = new Int16Array(SIN_TABLE_LEN);
-
-  /**
-   * Loads the exact 2560-entry Q8.8 sine table (`[-256, +256]`) from `sin_lut.bin`.
-   * @param {Uint8Array} bytes - Exact 5120-byte `assets/sin_lut.bin` buffer.
-   */
-  function initFixedLut(bytes) {
-    if (bytes.byteLength !== SIN_TABLE_LEN * 2) {
-      throw new Error('sin_lut.bin must be ' + (SIN_TABLE_LEN * 2) + ' bytes, got ' + bytes.byteLength);
-    }
-    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var lut = new Int16Array(SIN_TABLE_LEN);
-    for (var i = 0; i < SIN_TABLE_LEN; i++) {
-      lut[i] = view.getInt16(i * 2, true);
-    }
-    SIN_LUT = lut;
-  }
-
-  /** Exact Q8 sine in `[-256, +256]` for a 2048-period angle index. */
-  function sinQ8(angle) {
-    return SIN_LUT[angle & SIN_MASK];
-  }
-
-  /** Exact Q8 cosine in `[-256, +256]` for a 2048-period angle index. */
-  function cosQ8(angle) {
-    return SIN_LUT[(angle & SIN_MASK) + 512];
-  }
-
-  /** Packs 8-bit `(r, g, b)` into little-endian Canvas2D `Uint32Array` (`0xAABBGGRR`). */
-  function packAbgr(r, g, b) {
-    return (0xFF000000 | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF)) >>> 0;
-  }
-
-  /** Converts a `0xFFRRGGBB` (or `0x00RRGGBB`) word into little-endian `0xAABBGGRR`. */
-  function xrgbToAbgr(xrgb) {
-    return (
-      0xFF000000 |
-      ((xrgb & 0xFF) << 16) |
-      (xrgb & 0x0000FF00) |
-      ((xrgb >>> 16) & 0xFF)
-    ) >>> 0;
-  }
-
-  /** Extracts `(r, g, b)` components from a packed `0xAABBGGRR` pixel. */
-  function abgrR(c) { return c & 0xFF; }
-  function abgrG(c) { return (c >>> 8) & 0xFF; }
-  function abgrB(c) { return (c >>> 16) & 0xFF; }
-
-  /** Signed integer truncating division matching 68020 `divs` / Zig `@divTrunc`. */
-  function divTrunc(a, b) {
-    return (a / b) | 0;
-  }
-
-  /** Clamps integer `v` into `[lo, hi]`. */
-  function clamp(v, lo, hi) {
-    return v < lo ? lo : (v > hi ? hi : v);
-  }
-
-  /** Integer floor square root matching Zig `std.math.sqrt` for non-negative values. */
-  function isqrt(v) {
-    if (v <= 0) return 0;
-    return Math.floor(Math.sqrt(v)) | 0;
-  }
-
-  /** Binary readers over raw `Uint8Array` buffers (matching Zig `std.mem.readInt`). */
-  function readU16LE(bytes, off) {
-    return bytes[off] | (bytes[off + 1] << 8);
-  }
-
-  function readI16LE(bytes, off) {
-    var v = bytes[off] | (bytes[off + 1] << 8);
-    return v & 0x8000 ? v - 0x10000 : v;
-  }
-
-  function readU32LE(bytes, off) {
-    return (
-      bytes[off] |
-      (bytes[off + 1] << 8) |
-      (bytes[off + 2] << 16) |
-      (bytes[off + 3] << 24)
-    ) >>> 0;
-  }
-
-  function readI32LE(bytes, off) {
-    return (
-      bytes[off] |
-      (bytes[off + 1] << 8) |
-      (bytes[off + 2] << 16) |
-      (bytes[off + 3] << 24)
-    ) | 0;
-  }
-
-  function readU16BE(bytes, off) {
-    return (bytes[off] << 8) | bytes[off + 1];
-  }
-
-  function readI16BE(bytes, off) {
-    var v = (bytes[off] << 8) | bytes[off + 1];
-    return v & 0x8000 ? v - 0x10000 : v;
-  }
-
-  function readU32BE(bytes, off) {
-    return (
-      (bytes[off] << 24) |
-      (bytes[off + 1] << 16) |
-      (bytes[off + 2] << 8) |
-      bytes[off + 3]
-    ) >>> 0;
-  }
-
-  /** Reads `count` little-endian `u32` RGB24 colors into a packed ABGR32 `Uint32Array`. */
-  function readAbgrPalette(bytes, count, byteOffset) {
-    if (byteOffset === undefined) byteOffset = 0;
-    var pal = new Uint32Array(count);
-    for (var i = 0; i < count; i++) {
-      pal[i] = xrgbToAbgr(readU32LE(bytes, byteOffset + i * 4));
-    }
-    return pal;
-  }
-    return { SIN_PERIOD: SIN_PERIOD, SIN_MASK: SIN_MASK, SIN_TABLE_LEN: SIN_TABLE_LEN, SIN_LUT: SIN_LUT, initFixedLut: initFixedLut, sinQ8: sinQ8, cosQ8: cosQ8, packAbgr: packAbgr, xrgbToAbgr: xrgbToAbgr, abgrR: abgrR, abgrG: abgrG, abgrB: abgrB, divTrunc: divTrunc, clamp: clamp, isqrt: isqrt, readU16LE: readU16LE, readI16LE: readI16LE, readU32LE: readU32LE, readI32LE: readI32LE, readU16BE: readU16BE, readI16BE: readI16BE, readU32BE: readU32BE, readAbgrPalette: readAbgrPalette };
-  })();
-  var SIN_PERIOD = __mod1.SIN_PERIOD, SIN_MASK = __mod1.SIN_MASK, SIN_TABLE_LEN = __mod1.SIN_TABLE_LEN, SIN_LUT = __mod1.SIN_LUT, initFixedLut = __mod1.initFixedLut, sinQ8 = __mod1.sinQ8, cosQ8 = __mod1.cosQ8, packAbgr = __mod1.packAbgr, xrgbToAbgr = __mod1.xrgbToAbgr, abgrR = __mod1.abgrR, abgrG = __mod1.abgrG, abgrB = __mod1.abgrB, divTrunc = __mod1.divTrunc, clamp = __mod1.clamp, isqrt = __mod1.isqrt, readU16LE = __mod1.readU16LE, readI16LE = __mod1.readI16LE, readU32LE = __mod1.readU32LE, readI32LE = __mod1.readI32LE, readU16BE = __mod1.readU16BE, readI16BE = __mod1.readI16BE, readU32BE = __mod1.readU32BE, readAbgrPalette = __mod1.readAbgrPalette;
+  var ASSET_MANIFEST = __mod1.ASSET_MANIFEST, gunzipBytesSync = __mod1.gunzipBytesSync, unpackEmbeddedAssets = __mod1.unpackEmbeddedAssets, loadAllAssets = __mod1.loadAllAssets;
 
   /* ==========================================================================
    * MODULE: web/js/engine/mod_player.js
@@ -773,12 +862,12 @@
     };
   }
 
-  class ModPlayer {
-    /**
-     * @param {Uint8Array} modBytes - Complete `assets/nexus7.mod` binary.
-     * @param {number} [sampleRate=44100] - Output audio sample rate in Hz.
-     */
-    constructor(modBytes, sampleRate) {
+
+  /**
+   * @param {Uint8Array} modBytes - Complete `assets/nexus7.mod` binary.
+   * @param {number} [sampleRate=44100] - Output audio sample rate in Hz.
+   */
+  function ModPlayer(modBytes, sampleRate) {
       if (sampleRate === undefined) sampleRate = 44100;
       if (modBytes.byteLength <= 1084) {
         throw new Error('MOD file too short');
@@ -822,7 +911,14 @@
         var loopLen = repLenW * 2;
         var hasLoop = repLenW > 1 && (loopStart + loopLen) <= byteLen;
 
-        this.samples[i] = { data: pcm, volume, finetune, loopStart, loopLen, hasLoop };
+        this.samples[i] = {
+          data: pcm,
+          volume: volume,
+          finetune: finetune,
+          loopStart: loopStart,
+          loopLen: loopLen,
+          hasLoop: hasLoop,
+        };
       }
 
       this.channels = [makeChannel(), makeChannel(), makeChannel(), makeChannel()];
@@ -840,23 +936,26 @@
       this.tickSampleRem = this.samplesPerTick;
     }
 
-    /** Returns `(songPos << 8) | row`, matching `$6f8` (`$c(a0)`) in Nexus 7's VBL handler. */
-    syncWord() {
-      return ((this.songPos & 0xFF) << 8) | (this.row & 0xFF);
-    }
 
-    /** Converts a PAL Amiga Paula period word into output sample step rate. */
-    periodToStep(period) {
+  /** Returns `(songPos << 8) | row`, matching `$6f8` (`$c(a0)`) in Nexus 7's VBL handler. */
+  ModPlayer.prototype.syncWord = function () {
+      return ((this.songPos & 0xFF) << 8) | (this.row & 0xFF);
+    };
+
+
+  /** Converts a PAL Amiga Paula period word into output sample step rate. */
+  ModPlayer.prototype.periodToStep = function (period) {
       if (period === 0) return 0.0;
       return (PAULA_PAL_CLOCK / period) / this.sampleRate;
-    }
+    };
 
-    /**
-     * Jumps playback cleanly to `(pos, row)` while reconstructing active `Fxx` speed.
-     * @param {number} pos - Song order position (`0x00..0x27`).
-     * @param {number} row - Pattern row (`0x00..0x3F`).
-     */
-    seek(pos, row) {
+
+  /**
+   * Jumps playback cleanly to `(pos, row)` while reconstructing active `Fxx` speed.
+   * @param {number} pos - Song order position (`0x00..0x27`).
+   * @param {number} row - Pattern row (`0x00..0x3F`).
+   */
+  ModPlayer.prototype.seek = function (pos, row) {
       var targetPos = pos < this.songLen ? pos : 0;
       var targetRow = row & 63;
 
@@ -910,15 +1009,16 @@
       this.processRow();
       this.tick = 1;
       this.tickSampleRem = this.samplesPerTick;
-    }
+    };
 
-    /**
-     * Mixes planar floating-point stereo audio (`[-1, +1]`) for Web Audio `AudioWorklet`.
-     * @param {Float32Array} outLeft
-     * @param {Float32Array} outRight
-     * @param {(syncWord: number) => void} [onVbl] - Invoked once per exact 50 Hz PAL VBL tick.
-     */
-    renderStereoF32(outLeft, outRight, onVbl) {
+
+  /**
+   * Mixes planar floating-point stereo audio (`[-1, +1]`) for Web Audio `AudioWorklet`.
+   * @param {Float32Array} outLeft
+   * @param {Float32Array} outRight
+   * @param {(syncWord: number) => void} [onVbl] - Invoked once per exact 50 Hz PAL VBL tick.
+   */
+  ModPlayer.prototype.renderStereoF32 = function (outLeft, outRight, onVbl) {
       var frames = outLeft.length;
       var i = 0;
       while (i < frames) {
@@ -932,13 +1032,14 @@
         i += chunk;
         this.tickSampleRem -= chunk;
       }
-    }
+    };
 
-    /**
-     * Mixes interleaved 16-bit signed stereo PCM (for Node.js / offline verification).
-     * @param {Int16Array} outStereo - Interleaved `[L0, R0, L1, R1, ...]`.
-     */
-    renderStereoI16(outStereo) {
+
+  /**
+   * Mixes interleaved 16-bit signed stereo PCM (for Node.js / offline verification).
+   * @param {Int16Array} outStereo - Interleaved `[L0, R0, L1, R1, ...]`.
+   */
+  ModPlayer.prototype.renderStereoI16 = function (outStereo) {
       var frames = outStereo.length >> 1;
       var i = 0;
       while (i < frames) {
@@ -951,9 +1052,10 @@
         i += chunk;
         this.tickSampleRem -= chunk;
       }
-    }
+    };
 
-    advanceTick() {
+
+  ModPlayer.prototype.advanceTick = function () {
       if (this.halted) return;
       if (this.tick >= this.speed) {
         this.tick = 0;
@@ -976,9 +1078,10 @@
         this.processTickEffects();
       }
       this.tick += 1;
-    }
+    };
 
-    processRow() {
+
+  ModPlayer.prototype.processRow = function () {
       var pat = this.orderList[this.songPos];
       var rowOff = pat * 1024 + this.row * 16;
 
@@ -1057,9 +1160,10 @@
             break;
         }
       }
-    }
+    };
 
-    processTickEffects() {
+
+  ModPlayer.prototype.processTickEffects = function () {
       for (var chIdx = 0; chIdx < 4; chIdx++) {
         var ch = this.channels[chIdx];
         switch (ch.effect) {
@@ -1115,10 +1219,11 @@
           }
         }
       }
-    }
+    };
 
-    /** @private */
-    _mixChunk(outL, outR, outI16, startFrame, count) {
+
+  /** @private */
+  ModPlayer.prototype._mixChunk = function (outL, outR, outI16, startFrame, count) {
       var inv32768 = 1.0 / 32768.0;
       for (var f = 0; f < count; f++) {
         var left = 0;
@@ -1198,8 +1303,7 @@
           outR[idxOut] = r * inv32768;
         }
       }
-    }
-  }
+    };
 
   /**
    * Generates self-contained source code for a Web Audio `AudioWorkletProcessor`
@@ -1210,13 +1314,26 @@
   function buildModPlayerWorkletCode() {
     var vibArr = [];
     for (var i = 0; i < VIBRATO_SINE.length; i++) vibArr.push(VIBRATO_SINE[i]);
+    var modSrc = ModPlayer.toString();
+    var protoLines = [];
+    // When bundled as ES5 (`function ModPlayer`), serialize prototype methods too
+    if (modSrc.indexOf('class ') !== 0) {
+      var keys = Object.keys(ModPlayer.prototype);
+      for (var k = 0; k < keys.length; k++) {
+        var name = keys[k];
+        if (typeof ModPlayer.prototype[name] === 'function') {
+          protoLines.push('ModPlayer.prototype.' + name + ' = ' + ModPlayer.prototype[name].toString() + ';');
+        }
+      }
+    }
     return [
       "'use strict';",
       'var PAL_VBL_HZ = ' + PAL_VBL_HZ + ';',
       'var PAULA_PAL_CLOCK = ' + PAULA_PAL_CLOCK + ';',
       'var VIBRATO_SINE = new Uint8Array([' + vibArr.join(',') + ']);',
       makeChannel.toString(),
-      ModPlayer.toString(),
+      modSrc,
+      protoLines.join('\n'),
       'class Nexus7ModWorklet extends AudioWorkletProcessor {',
       '  constructor() {',
       '    super();',
@@ -1382,9 +1499,9 @@
     return packAbgr(r, g, b);
   }
 
-  class Part01Intro {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part01Intro(assets) {
       this.initFrames = assets['part01_init.bin'];
       this.dltaStreams = assets['part01_dlta.bin'];
       this.fontData = assets['part01_font.bin'];
@@ -1430,7 +1547,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part01Intro.prototype.reset = function () {
       this.frontIdx = 0;
       this.bgBufs[0].set(this.initFrames.subarray(0, FRAME_BUF_BYTES));
       this.bgBufs[1].set(this.initFrames.subarray(FRAME_BUF_BYTES, FRAME_BUF_BYTES * 2));
@@ -1445,10 +1563,11 @@
       this.wordTick = 0;
       this.creditsDone = false;
       this._updatePalettes();
-    }
+    };
 
-    /** Replicates exact 68k PRNG ($0eec, seed $0fda) and word centering ($0c5a..$0cf8). */
-    _initCreditsScatter() {
+
+  /** Replicates exact 68k PRNG ($0eec, seed $0fda) and word centering ($0c5a..$0cf8). */
+  Part01Intro.prototype._initCreditsScatter = function () {
       var d0 = 0xAEC2, d1 = 0x3F2B, d2 = 0xE9AD, d3 = 0xA39E;
       function nextRand() {
         var s = d1 + d0; d1 = s & 0xFFFF; var x = s >>> 16;
@@ -1485,10 +1604,11 @@
         }
         return letters;
       });
-    }
+    };
 
-    /** Advances Part 1 by one 50Hz PAL VBL (`04_part_0728e6.bin @ $0100`). */
-    stepVbl() {
+
+  /** Advances Part 1 by one 50Hz PAL VBL (`04_part_0728e6.bin @ $0100`). */
+  Part01Intro.prototype.stepVbl = function () {
       this.vblTick = (this.vblTick + 1) >>> 0;
       this.halfStepToggle = !this.halfStepToggle;
 
@@ -1512,9 +1632,10 @@
         this._stepCredits();
       }
       this._updatePalettes();
-    }
+    };
 
-    _applyDltaHalf(dstHalf, pos, streamStart) {
+
+  Part01Intro.prototype._applyDltaHalf = function (dstHalf, pos, streamStart) {
       var dlta = this.dltaStreams;
       // "ENDP" = 0x45, 0x4E, 0x44, 0x50 ; "DLTA" = 0x44, 0x4C, 0x54, 0x41
       if (matchTag4(dlta, pos, 0x45, 0x4E, 0x44, 0x50)) {
@@ -1565,17 +1686,19 @@
         return streamStart;
       }
       return pos;
-    }
+    };
 
-    _clearDirtyOverlay() {
+
+  Part01Intro.prototype._clearDirtyOverlay = function () {
       if (this.textDirtyMinY <= this.textDirtyMaxY) {
         this.textOverlay.fill(0, this.textDirtyMinY * SRC_W, (this.textDirtyMaxY + 1) * SRC_W);
         this.textDirtyMinY = SRC_H;
         this.textDirtyMaxY = -1;
       }
-    }
+    };
 
-    _stepCredits() {
+
+  Part01Intro.prototype._stepCredits = function () {
       this.wordTick++;
       if (this.wordTick > 0x132) {
         this.wordTick = 1;
@@ -1598,9 +1721,10 @@
           this._blitGlyph(la.glyphIdx, x, y);
         }
       }
-    }
+    };
 
-    _blitGlyph(glyphIdx, dstX, dstY) {
+
+  Part01Intro.prototype._blitGlyph = function (glyphIdx, dstX, dstY) {
       if (dstX >= SRC_W || dstX + 32 <= 0 || dstY >= SRC_H || dstY + FONT_H <= 0) return;
       var gxStart = dstX < 0 ? -dstX : 0;
       var gxEnd = dstX + 32 > SRC_W ? SRC_W - dstX : 32;
@@ -1628,9 +1752,10 @@
           if (val !== 0) overlay[rowBase + gx] |= val;
         }
       }
-    }
+    };
 
-    _updatePalettes() {
+
+  Part01Intro.prototype._updatePalettes = function () {
       var bgAlpha = this.fadeCurve[this.vblTick < 128 ? this.vblTick : 128];
       var pal = this.palette64;
       for (var bg = 0; bg < 16; bg++) {
@@ -1657,15 +1782,16 @@
           pal[base + bg] = blendAbgrToRgb(pal[bg], fgCol, textAlpha);
         }
       }
-    }
+    };
 
-    /**
-     * Renders the active 704×136 cinemascope frame into an ABGR32 framebuffer.
-     * @param {Uint32Array} outFb
-     * @param {number} width
-     * @param {number} height
-     */
-    render(outFb, width, height) {
+
+  /**
+   * Renders the active 704×136 cinemascope frame into an ABGR32 framebuffer.
+   * @param {Uint32Array} outFb
+   * @param {number} width
+   * @param {number} height
+   */
+  Part01Intro.prototype.render = function (outFb, width, height) {
       var dstW = width;
       // Part 1 displays `SRC_H = 136` active PAL scanlines centered inside the
       // 256-line PAL frame (53.1% of 4:3 screen height — exact cinemascope ratio
@@ -1748,8 +1874,7 @@
           sxFp = (sxFp + stepFp) >>> 0;
         }
       }
-    }
-  }
+    };
     return { PART01_SRC_W: PART01_SRC_W, PART01_SRC_H: PART01_SRC_H, Part01Intro: Part01Intro };
   })();
   var PART01_SRC_W = __mod3.PART01_SRC_W, PART01_SRC_H = __mod3.PART01_SRC_H, Part01Intro = __mod3.Part01Intro;
@@ -1832,9 +1957,9 @@
     return c;
   }
 
-  class Part02Voxel {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part02Voxel(assets) {
       var mapBytes = assets['part02_voxel_map.bin'];
       this.voxelMap = new Uint16Array(262144);
       for (var i = 0; i < 262144; i++) {
@@ -1874,7 +1999,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part02Voxel.prototype.reset = function () {
       this.yawAcc = 0;
       this.ang0 = 0;
       this.ang1 = 0;
@@ -1889,9 +2015,10 @@
       this.flashWhite = false;
       this.voxelPlane.fill(0);
       this._updatePalette();
-    }
+    };
 
-    _nextRand() {
+
+  Part02Voxel.prototype._nextRand = function () {
       var p = this.prng;
       var r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3];
       var s = r1 + r0; r1 = s & 0xFFFF; var x = s >>> 16;
@@ -1900,10 +2027,11 @@
       s = r0 + r3 + x; r0 = s & 0xFFFF;
       p[0] = r0; p[1] = r1; p[2] = r2; p[3] = r3;
       return r0;
-    }
+    };
 
-    /** Replicates `086a..08a8`: 8 popcount levels × 513 stochastic dither masks. */
-    _initDitherTable() {
+
+  /** Replicates `086a..08a8`: 8 popcount levels × 513 stochastic dither masks. */
+  Part02Voxel.prototype._initDitherTable = function () {
       this.ditherTable.fill(0xFF);
       var idx = 0;
       for (var targetBits = 1; targetBits <= 8; targetBits++) {
@@ -1918,10 +2046,11 @@
           this.ditherTable[idx++] = mask;
         }
       }
-    }
+    };
 
-    /** Replicates `1aaa..1b0c`: screen-Y projection table for 32 elev × 40 depth × 64 height. */
-    _initProjTable() {
+
+  /** Replicates `1aaa..1b0c`: screen-Y projection table for 32 elev × 40 depth × 64 height. */
+  Part02Voxel.prototype._initProjTable = function () {
       var pt = this.projTable;
       for (var elev = 0; elev < ELEV_LEVELS; elev++) {
         var d3 = 0x5DC + elev * 0x28;
@@ -1939,9 +2068,10 @@
           }
         }
       }
-    }
+    };
 
-    _initLogoPixels(logoBytes) {
+
+  Part02Voxel.prototype._initLogoPixels = function (logoBytes) {
       var planeBytes = LOGO_W_BYTES * LOGO_H;
       for (var y = 0; y < LOGO_H; y++) {
         for (var x = 0; x < LOGO_W; x++) {
@@ -1955,16 +2085,18 @@
           this.logoPixels[y * LOGO_W + x] = col;
         }
       }
-    }
+    };
 
-    stepGlitchVbl() {
+
+  Part02Voxel.prototype.stepGlitchVbl = function () {
       if (this.glitchVbl < GLITCH_WINDOWS.length) {
         this.glitchVbl++;
       }
-    }
+    };
 
-    /** Advances the voxel landscape flyover by one 50Hz PAL VBL (`$05:00..$07:09`). */
-    stepVoxelVbl(syncWord) {
+
+  /** Advances the voxel landscape flyover by one 50Hz PAL VBL (`$05:00..$07:09`). */
+  Part02Voxel.prototype.stepVoxelVbl = function (syncWord) {
       this.voxelVbl = (this.voxelVbl + 1) >>> 0;
 
       // Exact 50Hz VBL IRQ angle increments (`03_part @ 0x1c20..0x1c34`)
@@ -1994,9 +2126,10 @@
         this._buildRayFan();
         this._raycastVoxelPlane();
       }
-    }
+    };
 
-    _updatePalette() {
+
+  Part02Voxel.prototype._updatePalette = function () {
       if (this.flashWhite) {
         this.livePal.fill(WHITE_ABGR);
         return;
@@ -2012,9 +2145,10 @@
         var b = clamp((((tb - 255) * t) >> 5) + 255, 0, 255);
         this.livePal[i] = packAbgr(r, g, b);
       }
-    }
+    };
 
-    _buildRayFan() {
+
+  Part02Voxel.prototype._buildRayFan = function () {
       var sx = this.dirX >> 6;
       var sy = this.dirY >> 6;
       var rdx = this.rayDx;
@@ -2039,9 +2173,10 @@
         rdx[43 - k] = ((d2 - d0) << 1) | 0;
         rdy[43 - k] = ((d3 - d1) << 1) | 0;
       }
-    }
+    };
 
-    _raycastVoxelPlane() {
+
+  Part02Voxel.prototype._raycastVoxelPlane = function () {
       var plane = this.voxelPlane;
       plane.fill(0);
 
@@ -2093,10 +2228,11 @@
         originX = (originX + stepX) | 0;
         originY = (originY + stepY) | 0;
       }
-    }
+    };
 
-    /** Renders the `$04:3A..$04:3F` glitch-collapse transition over Part 1's buffer. */
-    renderGlitch(p1, outFb, width, height) {
+
+  /** Renders the `$04:3A..$04:3F` glitch-collapse transition over Part 1's buffer. */
+  Part02Voxel.prototype.renderGlitch = function (p1, outFb, width, height) {
       outFb.fill(BLACK_ABGR, 0, width * height);
       var winIdx = Math.min(this.glitchVbl, GLITCH_WINDOWS.length - 1);
       var win = GLITCH_WINDOWS[winIdx];
@@ -2157,10 +2293,11 @@
         var gapH = (this._nextRand() & 0x0F) + 1;
         yPal += sliceH + gapH;
       }
-    }
+    };
 
-    /** Renders the active 640×256 PAL crop (`x = 64..703` of 704px) + Andromeda logo. */
-    renderVoxel(outFb, width, height) {
+
+  /** Renders the active 640×256 PAL crop (`x = 64..703` of 704px) + Andromeda logo. */
+  Part02Voxel.prototype.renderVoxel = function (outFb, width, height) {
       var skyCol = this.livePal[31];
       var voxelCol = this.livePal[0];
       var pal = this.livePal;
@@ -2201,8 +2338,7 @@
           sxFp = (sxFp + stepFp) >>> 0;
         }
       }
-    }
-  }
+    };
     return { SRC_W: SRC_W, ACTIVE_X0: ACTIVE_X0, ACTIVE_W: ACTIVE_W, SRC_H: SRC_H, Part02Voxel: Part02Voxel };
   })();
   var SRC_W = __mod4.SRC_W, ACTIVE_X0 = __mod4.ACTIVE_X0, ACTIVE_W = __mod4.ACTIVE_W, SRC_H = __mod4.SRC_H, Part02Voxel = __mod4.Part02Voxel;
@@ -2241,9 +2377,9 @@
   var SRC_W = 320;
   var SRC_H = 256;
 
-  class Part03Title {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part03Title(assets) {
       this.pixels = assets['part03_title_pixels.bin'];
 
       var palBytes = assets['part03_palette.bin'];
@@ -2259,7 +2395,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part03Title.prototype.reset = function () {
       this.fadeIn = 0;
       this.fadeOut = 64;
       this.lineShift.fill(0);
@@ -2267,9 +2404,10 @@
       this.prng[1] = 0x0921;
       this.prng[2] = 0xD1A9;
       this._applyFade(0xFF, 0);
-    }
+    };
 
-    stepVbl(syncWord) {
+
+  Part03Title.prototype.stepVbl = function (syncWord) {
       if (this.fadeIn <= 64) {
         this._applyFade(0xFF, this.fadeIn);
         this.fadeIn++;
@@ -2279,9 +2417,10 @@
         this._applyFade(0x00, this.fadeOut);
         this.fadeOut--;
       }
-    }
+    };
 
-    _updateShatterLines() {
+
+  Part03Title.prototype._updateShatterLines = function () {
       var amp = 64 - this.fadeOut;
       var d0 = this.prng[0];
       var d1 = this.prng[1];
@@ -2299,9 +2438,10 @@
       this.prng[0] = d0;
       this.prng[1] = d1;
       this.prng[2] = d2;
-    }
+    };
 
-    _applyFade(baseChannel, tIn) {
+
+  Part03Title.prototype._applyFade = function (baseChannel, tIn) {
       var t = tIn > 64 ? 64 : tIn;
       var target = this.targetPalRgb;
       var live = this.livePal;
@@ -2315,9 +2455,10 @@
         var b = clamp((((tb - baseChannel) * t) >> 6) + baseChannel, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part03Title.prototype.render = function (outFb, width, height) {
       var pixels = this.pixels;
       var pal = this.livePal;
       var bgCol = pal[0];
@@ -2339,8 +2480,7 @@
           sxFp = (sxFp + stepX) >>> 0;
         }
       }
-    }
-  }
+    };
     return { Part03Title: Part03Title };
   })();
   var Part03Title = __mod5.Part03Title;
@@ -2402,9 +2542,9 @@
     return ah >= 85 || (ah >= 48 && ah <= 63) || (ah >= 11 && ah <= 26);
   }
 
-  class Part04Sphere {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part04Sphere(assets) {
       this.bgPixels = assets['part04_bg.bin'];
       this.sphereShade = assets['part04_sphere_shade.bin'];
 
@@ -2436,7 +2576,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part04Sphere.prototype.reset = function () {
       this.fadeVbl = 0;
       this.vblTick = 0;
       this.bounceT = 0;
@@ -2465,9 +2606,10 @@
       this.axisX = initAx[0];
       this.axisY = initAx[1];
       this.axisZ = initAx[2];
-    }
+    };
 
-    stepVbl() {
+
+  Part04Sphere.prototype.stepVbl = function () {
       // 1. Background 50-VBL fade-in (`0246..0318`)
       if (this.fadeVbl <= 50) {
         this._updateBgFade();
@@ -2521,9 +2663,10 @@
       }
 
       this.vblTick = (this.vblTick + 1) & 0x7FFF;
-    }
+    };
 
-    _updateBgFade() {
+
+  Part04Sphere.prototype._updateBgFade = function () {
       var t = this.fadeVbl < 50 ? this.fadeVbl : 50;
       for (var i = 0; i < 4; i++) {
         var c = this.bgTargetRgb[i];
@@ -2532,9 +2675,10 @@
         var b = divTrunc((c & 0xFF) * t, 50);
         this.bgPal[i] = packAbgr(r, g, b);
       }
-    }
+    };
 
-    _computeRotationAxis() {
+
+  Part04Sphere.prototype._computeRotationAxis = function () {
       var a = (this.angX & 0xFFE) >>> 1;
       var b = (this.angY & 0xFFE) >>> 1;
       var c = (this.angZ & 0xFFE) >>> 1;
@@ -2547,9 +2691,10 @@
       var ay = (((cosQ8(d4) - cosQ8(d5) - cosQ8(d3) + cosQ8(d6)) >> 1) + sinQ8(a4) + sinQ8(a5)) >> 1;
       var az = (cosQ8(d0) + cosQ8(a3)) >> 1;
       return [ax, ay, az];
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part04Sphere.prototype.render = function (outFb, width, height) {
       var canvas = this.canvas;
       var bgPx = this.bgPixels;
       var bgPal = this.bgPal;
@@ -2607,8 +2752,7 @@
           sxFp = (sxFp + stepX) >>> 0;
         }
       }
-    }
-  }
+    };
     return { Part04Sphere: Part04Sphere };
   })();
   var Part04Sphere = __mod6.Part04Sphere;
@@ -2708,9 +2852,9 @@
     return Math.round(((c3 * u + c2) * u + m0) * u + p0) | 0;
   }
 
-  class Part05Gouraud {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part05Gouraud(assets) {
       this.bgPixels = assets['part04_bg.bin'];
       this.spritePixels = assets['part05_sprites.bin'];
 
@@ -2751,7 +2895,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part05Gouraud.prototype.reset = function () {
       this.vblTick = 0;
       this.cachedBgT = -1;
       this.ang0 = 0;
@@ -2771,9 +2916,10 @@
       this.prng[4] = 0xFFFF;
       this.canvas.fill(packAbgr(0, 0, 0));
       this._updatePalette();
-    }
+    };
 
-    _nextRand() {
+
+  Part05Gouraud.prototype._nextRand = function () {
       var p = this.prng;
       var r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3], r4 = p[4];
       var s = r1 + r0; r1 = s & 0xFFFF; var x = s >>> 16;
@@ -2783,9 +2929,10 @@
       s = r0 + r4 + x; r0 = s & 0xFFFF;
       p[0] = r0; p[1] = r1; p[2] = r2; p[3] = r3; p[4] = r4;
       return r0;
-    }
+    };
 
-    stepVbl() {
+
+  Part05Gouraud.prototype.stepVbl = function () {
       // 1. Exact split 50Hz VBL (+12/+6) + main-loop (+9/+15) rotation cadence
       this.ang0 = (this.ang0 + 12) & 0xFFFF;
       this.ang1 = (this.ang1 + 6) & 0xFFFF;
@@ -2824,9 +2971,10 @@
       }
 
       this.vblTick = (this.vblTick + 1) >>> 0;
-    }
+    };
 
-    _updatePalette() {
+
+  Part05Gouraud.prototype._updatePalette = function () {
       var t = PULSE_CURVE[this.pulseIdx];
       var dst = this.targetPalRgb;
       var src = this.pulseFlashRgb;
@@ -2840,9 +2988,10 @@
         var b = clamp((((db - sb) * t) >> 4) + sb, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part05Gouraud.prototype.render = function (outFb, width, height) {
       var canvas = this.canvas;
       var pal = this.livePal;
       var curT = PULSE_CURVE[this.pulseIdx];
@@ -2989,9 +3138,10 @@
           }
         }
       }
-    }
+    };
 
-    _rasterizeTri(x0, y0, s0, x1, y1, s1, x2, y2, s2) {
+
+  Part05Gouraud.prototype._rasterizeTri = function (x0, y0, s0, x1, y1, s1, x2, y2, s2) {
       var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = s0; s0 = s1; s1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; t = s1; s1 = s2; s2 = t; }
@@ -3039,9 +3189,10 @@
           );
         }
       }
-    }
+    };
 
-    _drawSpan(y, xa, sa, xb, sb) {
+
+  Part05Gouraud.prototype._drawSpan = function (y, xa, sa, xb, sb) {
       if (xa > xb) {
         var t = xa; xa = xb; xb = t;
         t = sa; sa = sb; sb = t;
@@ -3064,8 +3215,7 @@
         canvas[rowBase + x] = pal[3 + si];
         s = (s + dsDx) | 0;
       }
-    }
-  }
+    };
     return { HIRES_W: HIRES_W, Part05Gouraud: Part05Gouraud };
   })();
   var HIRES_W = __mod7.HIRES_W, Part05Gouraud = __mod7.Part05Gouraud;
@@ -3157,9 +3307,9 @@
     return [clamp(qx, 0, 0x14F), clamp(qy, 0, 255)];
   }
 
-  class Part06Crack {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part06Crack(assets) {
       this.bgPixels = assets['part04_bg.bin'];
 
       var palBytes = assets['part06_palette.bin'];
@@ -3198,7 +3348,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part06Crack.prototype.reset = function () {
       this.progress = 0;
       this.prng[0] = 0x20F6;
       this.prng[1] = 0xFEFF;
@@ -3212,9 +3363,10 @@
       this.beamMask.fill(0);
       this.canvas.fill(packAbgr(0, 0, 0));
       this._updatePalette();
-    }
+    };
 
-    _nextRand() {
+
+  Part06Crack.prototype._nextRand = function () {
       var p = this.prng;
       var d0 = p[0], d1 = p[1], d2 = p[2], d3 = p[3];
       var s = d1 + d0; d1 = s & 0xFFFF; var x = s >>> 16;
@@ -3223,9 +3375,10 @@
       s = d0 + d3 + x; d0 = s & 0xFFFF;
       p[0] = d0; p[1] = d1; p[2] = d2; p[3] = d3;
       return d0;
-    }
+    };
 
-    _plotXorEdge(plane, x0In, y0In, x1In, y1In) {
+
+  Part06Crack.prototype._plotXorEdge = function (plane, x0In, y0In, x1In, y1In) {
       var x0 = clamp(x0In, 0, BUF_W - 1);
       var y0 = clamp(y0In, 0, SRC_H - 1);
       var x1 = clamp(x1In, 0, BUF_W - 1);
@@ -3246,9 +3399,10 @@
         var xi = clamp(xFp >> 16, 0, BUF_W - 1);
         buf[y * BUF_W + xi] ^= bit;
       }
-    }
+    };
 
-    _plotRightBorderEdge(plane, y0In, y1In) {
+
+  Part06Crack.prototype._plotRightBorderEdge = function (plane, y0In, y1In) {
       var y0 = clamp(y0In, 0, SRC_H - 1);
       var y1 = clamp(y1In, 0, SRC_H - 1);
       if (y0 > y1) { var t = y0; y0 = y1; y1 = t; }
@@ -3257,9 +3411,10 @@
       for (var y = y0; y < y1; y++) {
         buf[y * BUF_W + (BUF_W - 1)] ^= bit;
       }
-    }
+    };
 
-    _stepBeams() {
+
+  Part06Crack.prototype._stepBeams = function () {
       var leftOff = -(this.progress >> 3) + 15;
       var rightOff = (this.progress >> 3) + 17;
 
@@ -3333,17 +3488,19 @@
           if (eBuf[eBase + x] !== 0) eBuf[eBase + x] = 0;
         }
       }
-    }
+    };
 
-    stepVbl() {
+
+  Part06Crack.prototype.stepVbl = function () {
       this._stepBeams();
       this._updatePalette();
       if (this.progress < 0x1FE) {
         this.progress = Math.min(0x1FE, this.progress + 3);
       }
-    }
+    };
 
-    _updatePalette() {
+
+  Part06Crack.prototype._updatePalette = function () {
       var t = divTrunc(this.progress * 0x9E, 0x1FE) - 0x1E;
       if (t < 0) t = 0;
       var d0 = 128 - (t < 128 ? t : 128);
@@ -3360,9 +3517,10 @@
         var b = clamp((((cb - 255) * d0) >> 7) + 255, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part06Crack.prototype.render = function (outFb, width, height) {
       var sep = this.progress >> 3;
       var crackX = this.crackX;
       var bgPx = this.bgPixels;
@@ -3423,8 +3581,7 @@
           }
         }
       }
-    }
-  }
+    };
     return { Part06Crack: Part06Crack };
   })();
   var Part06Crack = __mod8.Part06Crack;
@@ -3489,9 +3646,9 @@
   // Exact `12_part @ 0x1206` background bitplane remap relative to `part04_bg.bin`
   var BG_REMAP = new Uint8Array([3, 1, 0, 2]);
 
-  class Part07Beams {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part07Beams(assets) {
       this.bgPixels = assets['part04_bg.bin'];
 
       var palBytes = assets['part07_palette.bin'];
@@ -3511,7 +3668,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part07Beams.prototype.reset = function () {
       this.vblTick = 0;
       this.phaseTick = 0;
       this.angX = 0;
@@ -3531,9 +3689,10 @@
       this.canvas.fill(packAbgr(255, 255, 255));
       this._updateRotation();
       this._updatePalette();
-    }
+    };
 
-    stepVbl() {
+
+  Part07Beams.prototype.stepVbl = function () {
       this.drawCx = this.sphCx;
       this.drawCy = this.sphCy;
       this.drawScale = this.sphScale;
@@ -3563,9 +3722,10 @@
       this.posYAng = (this.posYAng + 0x22) & 0xFFFF;
 
       this.vblTick = (this.vblTick + 1) >>> 0;
-    }
+    };
 
-    _updateRotation() {
+
+  Part07Beams.prototype._updateRotation = function () {
       var a = (this.angX & 0xFFE) >>> 1;
       var b = (this.angY & 0xFFE) >>> 1;
       var c = (this.angZ & 0xFFE) >>> 1;
@@ -3596,9 +3756,10 @@
         if (ez === 0) ez = 1;
         er.z = ez;
       }
-    }
+    };
 
-    _updatePalette() {
+
+  Part07Beams.prototype._updatePalette = function () {
       var minZ = -140;
       for (var i = 0; i < 6; i++) {
         if (this.emittersRot[i].z <= -140) {
@@ -3620,9 +3781,10 @@
         var b = clamp(255 + divTrunc((cb - 255) * d0, 10), 0, 255);
         live[i] = packAbgr(r, g, b);
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part07Beams.prototype.render = function (outFb, width, height) {
       this.beamCount.fill(0);
       this.portalMask.fill(0);
 
@@ -3748,9 +3910,10 @@
           sxFp = (sxFp + stepX) >>> 0;
         }
       }
-    }
+    };
 
-    _fillBeamTri(x0, y0, x1, y1, x2, y2) {
+
+  Part07Beams.prototype._fillBeamTri = function (x0, y0, x1, y1, x2, y2) {
       var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; }
@@ -3783,8 +3946,7 @@
           if (beamCnt[rowBase + x] < 255) beamCnt[rowBase + x]++;
         }
       }
-    }
-  }
+    };
     return { Part07Beams: Part07Beams };
   })();
   var Part07Beams = __mod9.Part07Beams;
@@ -3876,9 +4038,9 @@
     return packAbgr(r, g, b);
   }
 
-  class Part08Void {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part08Void(assets) {
       this.bgRaw = assets['part08_bg.bin'];
       this.capRaw = assets['part08_caption.bin'];
       this.pbFontRaw = assets['part08_phaseb_font.bin'];
@@ -3934,8 +4096,9 @@
       this.reset();
     }
 
-    /** Exact `12_part_0a1f34.bin @ 0x0132..0x0258` 5-word addx PRNG 3D random walk. */
-    _generateExact3DWalk() {
+
+  /** Exact `12_part_0a1f34.bin @ 0x0132..0x0258` 5-word addx PRNG 3D random walk. */
+  Part08Void.prototype._generateExact3DWalk = function () {
       var r0 = 0x9881, r1 = 0xDBE2, r2 = 0xABE8, r3 = 0xE063, r4 = 0x2004;
       var x = 0, y = 0, z = 0;
       var wp = this.walkPacked;
@@ -3968,9 +4131,10 @@
         }
         wp[wi] = packed >>> 1;
       }
-    }
+    };
 
-    _stampPhaseBLine(line, baseY) {
+
+  Part08Void.prototype._stampPhaseBLine = function (line, baseY) {
       var totalW = 0;
       for (var i = 0; i < line.length; i++) {
         var ch = line[i];
@@ -4006,9 +4170,10 @@
         }
         penX += this.pbAdvW[ci] + 4;
       }
-    }
+    };
 
-    _nextPbRand() {
+
+  Part08Void.prototype._nextPbRand = function () {
       var p = this.pbPrng;
       var d0 = p[0], d1 = p[1], d2 = p[2];
       d1 += d0; var c1 = d1 >>> 16; d1 &= 0xFFFF;
@@ -4016,9 +4181,10 @@
       d0 = (d0 + d2 + c2) & 0xFFFF;
       p[0] = d0; p[1] = d1; p[2] = d2;
       return p;
-    }
+    };
 
-    _initBolts() {
+
+  Part08Void.prototype._initBolts = function () {
       this.pbPrng[0] = 0x2D81;
       this.pbPrng[1] = 0xF302;
       this.pbPrng[2] = 0xDD82;
@@ -4040,9 +4206,10 @@
           b.py[k] = y;
         }
       }
-    }
+    };
 
-    reset() {
+
+  Part08Void.prototype.reset = function () {
       this.vbl = 0;
       this.angX = 0;
       this.angY = 0;
@@ -4062,9 +4229,10 @@
       this.density.fill(0);
       this.pbBoltsFb.fill(0);
       this._initBolts();
-    }
+    };
 
-    _drawBoltLine(x0, y0, x1, y1, shade) {
+
+  Part08Void.prototype._drawBoltLine = function (x0, y0, x1, y1, shade) {
       var dx = Math.abs(x1 - x0);
       var dy = -Math.abs(y1 - y0);
       var sx = x0 < x1 ? 1 : -1;
@@ -4080,9 +4248,10 @@
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
       }
-    }
+    };
 
-    _advanceWalkHead() {
+
+  Part08Void.prototype._advanceWalkHead = function () {
       var x = this.headX, y = this.headY, z = this.headZ;
       var wp = this.walkPacked;
       for (var k = 0; k < 3; k++) {
@@ -4107,9 +4276,10 @@
       if (this.walkWordIdx + 3 < WALK_WORDS) {
         this.walkWordIdx += 3;
       }
-    }
+    };
 
-    stepVbl(syncWord) {
+
+  Part08Void.prototype.stepVbl = function (syncWord) {
       if (syncWord >= 0x1232) {
         this.inPhaseB = true;
       }
@@ -4203,9 +4373,10 @@
           }
         }
       }
-    }
+    };
 
-    _stepPhaseB(syncWord) {
+
+  Part08Void.prototype._stepPhaseB = function (syncWord) {
       this.pbVbl++;
       if (syncWord >= 0x1305) {
         this.pbHidden = true;
@@ -4272,9 +4443,10 @@
         }
         b.z -= 3;
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part08Void.prototype.render = function (outFb, width, height) {
       if (this.inPhaseB) {
         this._renderPhaseB(outFb, width, height);
         return;
@@ -4327,9 +4499,10 @@
           outFb[dstBase + dx] = col;
         }
       }
-    }
+    };
 
-    _renderPhaseB(outFb, width, height) {
+
+  Part08Void.prototype._renderPhaseB = function (outFb, width, height) {
       var revealYMax = (this.pbHidden || this.pbRevealedLines === 0)
         ? 0
         : 56 + this.pbRevealedLines * 24;
@@ -4356,8 +4529,7 @@
           outFb[dstBase + dx] = PB_BLUE_PAL[boltsFb[rowOff + sx] & 7];
         }
       }
-    }
-  }
+    };
     return { Part08Void: Part08Void };
   })();
   var Part08Void = __mod10.Part08Void;
@@ -4483,9 +4655,9 @@
     c.d2f = (c.d2f + c.d3f) | 0;
   }
 
-  class Part09Warper {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part09Warper(assets) {
       this.texRaw = assets['part09_texture.bin'];
       this.spriteData = assets['part09_sprites.bin'];
 
@@ -4514,7 +4686,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part09Warper.prototype.reset = function () {
       var raw = this.texRaw;
       for (var i = 0; i < 65536; i++) {
         var w = readU32LE(raw, i * 4);
@@ -4542,9 +4715,10 @@
       this.displayOn = false;
       this.sprVisible = false;
       this.sprHx = -512;
-    }
+    };
 
-    _renderWarperFrame() {
+
+  Part09Warper.prototype._renderWarperFrame = function () {
       var cx = this.ctrlX, cy = this.ctrlY;
       for (var i = 0; i < 12; i++) {
         cx[i] = INIT_CTRL[i][0];
@@ -4633,9 +4807,10 @@
           frameRgb[p] = packAbgr(r4 * 17, g4 * 17, b4 * 17);
         }
       }
-    }
+    };
 
-    _updateSprite() {
+
+  Part09Warper.prototype._updateSprite = function () {
       var d0 = this.vRem - 0x36B;
       if (d0 < 0) d0 = -d0;
       if (d0 >= 0x2A3) return;
@@ -4652,9 +4827,10 @@
       }
       this.sprVisible = true;
       this.sprHx = (d1 >> 1) - 256;
-    }
+    };
 
-    stepVbl(syncWord) {
+
+  Part09Warper.prototype.stepVbl = function (syncWord) {
       this.vRem--;
       if (syncWord >= 0x1400) this.displayOn = true;
       this._updateSprite();
@@ -4684,9 +4860,10 @@
       if ((this.vbl & 3) === 1) {
         this._renderWarperFrame();
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part09Warper.prototype.render = function (outFb, width, height) {
       if (!this.displayOn) {
         outFb.fill(BLACK_ABGR, 0, width * height);
         return;
@@ -4758,8 +4935,7 @@
           }
         }
       }
-    }
-  }
+    };
 
   function v8Signed(u8) {
     return u8 & 0x80 ? u8 - 256 : u8;
@@ -4796,9 +4972,9 @@
    * razor-sharp 640px HIRES banners shine cleanly alongside the 320px center logo.
    */
 
-  class Part10Flash {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part10Flash(assets) {
       this.centerPix = assets['part10_center.bin'];
       this.topPix = assets['part10_top.bin'];
       this.botPix = assets['part10_bot.bin'];
@@ -4808,17 +4984,20 @@
       this.reset();
     }
 
-    reset() {
+
+  Part10Flash.prototype.reset = function () {
       this.showTop = false;
       this.showBot = false;
-    }
+    };
 
-    stepVbl(syncWord) {
+
+  Part10Flash.prototype.stepVbl = function (syncWord) {
       if (syncWord >= 0x1804) this.showTop = true;
       if (syncWord >= 0x1807) this.showBot = true;
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part10Flash.prototype.render = function (outFb, width, height) {
       var bg = this.bannerPal[0];
       var cPal = this.centerPal;
       var bPal = this.bannerPal;
@@ -4860,8 +5039,7 @@
           outFb.fill(bg, dstBase, dstBase + width);
         }
       }
-    }
-  }
+    };
     return { Part10Flash: Part10Flash };
   })();
   var Part10Flash = __mod12.Part10Flash;
@@ -5020,9 +5198,9 @@
     return packAbgr(r, g, b);
   }
 
-  class Part11Morph {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part11Morph(assets) {
       this.data11a = assets['part11a_data.bin'];
       this.tex11b = assets['part11b_texture.bin'];
       this.bg11b = assets['part11b_bg.bin'];
@@ -5145,7 +5323,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part11Morph.prototype.reset = function () {
       this.vbl = 0;
       this.sphereVbl = 0;
       this.isSpherePhase = false;
@@ -5171,9 +5350,10 @@
       this.allScenesDone = false;
       this.sceneBlackVbls = 20; // ~0.4s black while 68EC020 renders Scene 1 Gouraud staircase
       this.loadScene(0);
-    }
+    };
 
-    loadScene(idx) {
+
+  Part11Morph.prototype.loadScene = function (idx) {
       this.sceneIdx = idx % 3;
       var sc = SCENES[this.sceneIdx];
       this.camMat = buildCameraMat(sc.rx, sc.ry, sc.rz);
@@ -5194,9 +5374,10 @@
         this.renderRoomMesh(sc.meshBV, sc.meshBF, sc.focal, sc.dxOff, sc.dyOff, 0, 0, 0);
       }
       this.canvas.set(this.roomBg);
-    }
+    };
 
-    renderRoomMesh(voff, foff, focal, dxOff, dyOff, tx, ty, tz) {
+
+  Part11Morph.prototype.renderRoomMesh = function (voff, foff, focal, dxOff, dyOff, tx, ty, tz) {
       var data = this.data11a;
       var nv = Math.min(MAX_ROOM_VERTS, readU32BE(data, voff) + 1);
       var nfRaw = readU32BE(data, foff) + 1;
@@ -5238,7 +5419,7 @@
         var q2 = readU16BE(data, foff + 4 + qi * 8 + 4);
         var q3 = readU16BE(data, foff + 4 + qi * 8 + 6);
         var avgZ = (rzArr[q0] + rzArr[q1] + rzArr[q2] + rzArr[q3]) >> 2;
-        quads[qi] = { q0, q1, q2, q3, z: avgZ, checker: (qi & 1) !== 0 ? 4 : 0 };
+        quads[qi] = { q0: q0, q1: q1, q2: q2, q3: q3, z: avgZ, checker: (qi & 1) !== 0 ? 4 : 0 };
       }
 
       // Painter's insertion sort back-to-front (largest Z first)
@@ -5274,22 +5455,25 @@
         this.drawGouraudTri(this.roomBg, sx[v0], sy[v0], vc[0], sx[v1], sy[v1], vc[1], sx[v2], sy[v2], vc[2]);
         this.drawGouraudTri(this.roomBg, sx[v0], sy[v0], vc[0], sx[v2], sy[v2], vc[2], sx[v3], sy[v3], vc[3]);
       }
-    }
+    };
 
-    getNode(byteOff) {
+
+  Part11Morph.prototype.getNode = function (byteOff) {
       var wi = byteOff >>> 1;
       return [this.nodes[wi], this.nodes[wi + 1], this.nodes[wi + 2]];
-    }
+    };
 
-    setNode(byteOff, v0, v1, v2) {
+
+  Part11Morph.prototype.setNode = function (byteOff, v0, v1, v2) {
       var wi = byteOff >>> 1;
       this.nodes[wi] = v0;
       this.nodes[wi + 1] = v1;
       this.nodes[wi + 2] = v2;
-    }
+    };
 
-    /** Executes the exact 6-opcode Luxo Lamp IK + Cubic Bézier Rig VM (`10c_part @ 0x2a32..0x3028`). */
-    stepLampRig() {
+
+  /** Executes the exact 6-opcode Luxo Lamp IK + Cubic Bézier Rig VM (`10c_part @ 0x2a32..0x3028`). */
+  Part11Morph.prototype.stepLampRig = function () {
       var data = this.data11a;
       for (var k = 0; k < 14; k++) {
         var ptr = this.rigPtrs[k];
@@ -5493,9 +5677,10 @@
           }
         }
       }
-    }
+    };
 
-    renderLampOverlay() {
+
+  Part11Morph.prototype.renderLampOverlay = function () {
       this.canvas.set(this.roomBg);
 
       var data = this.data11a;
@@ -5573,9 +5758,10 @@
         this.drawFlatTri(q.x0, q.y0, q.x1, q.y1, q.x2, q.y2, q.col);
         this.drawFlatTri(q.x0, q.y0, q.x2, q.y2, q.x3, q.y3, q.col);
       }
-    }
+    };
 
-    stepVbl(syncWord) {
+
+  Part11Morph.prototype.stepVbl = function (syncWord) {
       this.vbl++;
       this.isSpherePhase = syncWord >= 0x1C3C;
 
@@ -5602,9 +5788,10 @@
         this.renderTexturedSphere();
         this.sphereVbl++;
       }
-    }
+    };
 
-    drawGouraudTri(dst, x0, y0, c0, x1, y1, c1, x2, y2, c2) {
+
+  Part11Morph.prototype.drawGouraudTri = function (dst, x0, y0, c0, x1, y1, c1, x2, y2, c2) {
       var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = c0; c0 = c1; c1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; t = c1; c1 = c2; c2 = t; }
@@ -5648,9 +5835,10 @@
           dst[rowBase + x] = pal[ci];
         }
       }
-    }
+    };
 
-    drawFlatTri(x0, y0, x1, y1, x2, y2, col) {
+
+  Part11Morph.prototype.drawFlatTri = function (x0, y0, x1, y1, x2, y2, col) {
       var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; }
@@ -5682,9 +5870,10 @@
           canvas.fill(col, rowBase + lx, rowBase + rx + 1);
         }
       }
-    }
+    };
 
-    renderTexturedSphere() {
+
+  Part11Morph.prototype.renderTexturedSphere = function () {
       var d5 = this.sphereVbl;
       var colorT = d5 <= 0xE1 ? 0 : (d5 < 0x102 ? (d5 - 0xE1) * 4 : 128);
 
@@ -5868,9 +6057,10 @@
           if (idx !== 0) canvas[dstBase + sx] = banks[idx];
         }
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part11Morph.prototype.render = function (outFb, width, height) {
       var canvas = this.canvas;
       if (!this.isSpherePhase) {
         if (this.allScenesDone || this.sceneBlackVbls > 0) {
@@ -5925,8 +6115,7 @@
           outFb[dstBase + dx] = canvas[srcBase + sx];
         }
       }
-    }
-  }
+    };
     return { Part11Morph: Part11Morph };
   })();
   var Part11Morph = __mod13.Part11Morph;
@@ -6047,9 +6236,9 @@
     return hx;
   }
 
-  class Part12Plasma {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part12Plasma(assets) {
       var rampsRaw = assets['part12_ramps.bin'];
       this.sprRaw = assets['part12_sprites.bin'];
 
@@ -6081,7 +6270,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part12Plasma.prototype.reset = function () {
       this.colors.fill(0x0FFF);
       for (var i = 0; i < 43; i++) this.botRows[i] = 43 + i;
       for (var i = 0; i < 64; i++) this.colIds[i] = i;
@@ -6096,10 +6286,11 @@
       this.vbl = 0;
       this.pendingDone = false;
       this.done = false;
-    }
+    };
 
-    /** Exact `13_part @ 0x059a..0x05cc` 3-register column midpoint-displacement blend. */
-    blendColCell(c0, c1, mask) {
+
+  /** Exact `13_part @ 0x059a..0x05cc` 3-register column midpoint-displacement blend. */
+  Part12Plasma.prototype.blendColCell = function (c0, c1, mask) {
       var p0 = (((c0 << 16) | c0) & PACK_MASK) >>> 0;
       var p1 = (((c1 << 16) | c1) & PACK_MASK) >>> 0;
       var s = (p0 + p1) >>> 0;
@@ -6111,10 +6302,11 @@
 
       var outP = ((d0 + ((this.rngA4 & mask) >>> 0)) & PACK_MASK) >>> 0;
       return (((outP >>> 16) + (outP & 0xFFFF)) & 0x0FFF);
-    }
+    };
 
-    /** Exact `13_part @ 0x0654..0x0684` 2-register row midpoint-displacement blend (`a6` untouched!). */
-    blendRowCell(c0, c1, mask) {
+
+  /** Exact `13_part @ 0x0654..0x0684` 2-register row midpoint-displacement blend (`a6` untouched!). */
+  Part12Plasma.prototype.blendRowCell = function (c0, c1, mask) {
       var p0 = (((c0 << 16) | c0) & PACK_MASK) >>> 0;
       var p1 = (((c1 << 16) | c1) & PACK_MASK) >>> 0;
       var s = (p0 + p1) >>> 0;
@@ -6125,9 +6317,10 @@
 
       var outP = ((d0 + ((this.rngA4 & mask) >>> 0)) & PACK_MASK) >>> 0;
       return (((outP >>> 16) + (outP & 0xFFFF)) & 0x0FFF);
-    }
+    };
 
-    stepPlasmaGrid() {
+
+  Part12Plasma.prototype.stepPlasmaGrid = function () {
       // 1. Interpolate dual RGB12 ramps (`0x017a..0x01ba`).
       var d0 = this.rampT;
       var maskA = interpMask(this.rampA[this.rampAi], this.rampA[Math.min(14, this.rampAi + 1)], d0);
@@ -6244,9 +6437,10 @@
           colors[sdOff + c] = this.blendRowCell(colors[saOff + c], colors[sbOff + c], maskB);
         }
       }
-    }
+    };
 
-    stepVbl() {
+
+  Part12Plasma.prototype.stepVbl = function () {
       if (this.done) return;
       if (this.pendingDone) {
         this.done = true;
@@ -6256,9 +6450,10 @@
       // Exact 1-VBL double-buffer lag (`0x0092`): VBL 1 displays initial `0x0FFF` grid
       if (this.vbl === 1) return;
       this.stepPlasmaGrid();
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part12Plasma.prototype.render = function (outFb, width, height) {
       if (this.done) {
         outFb.fill(BLACK_ABGR, 0, width * height);
         return;
@@ -6328,8 +6523,7 @@
           }
         }
       }
-    }
-  }
+    };
     return { Part12Plasma: Part12Plasma };
   })();
   var Part12Plasma = __mod14.Part12Plasma;
@@ -6423,9 +6617,9 @@
     return out;
   }
 
-  class Part13Scroller {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part13Scroller(assets) {
       this.pal = readAbgrPalette(assets['part13_palette.bin'], 32, 0);
       this.framesRaw = assets['part13_frames.bin'];
       this.scrolltext = assets['part13_scrolltext.bin'];
@@ -6553,7 +6747,8 @@
       this.reset();
     }
 
-    reset() {
+
+  Part13Scroller.prototype.reset = function () {
       this.vbl = 0;
       // Exact triple-buffered mask ring (`$fd0 -> $fd8 -> $fd4`) +2 frame phase
       this.frameIdx = 2;
@@ -6569,9 +6764,10 @@
       this.finished = false;
       this.mask.fill(0);
       this.fb96.fill(0);
-    }
+    };
 
-    drawFilledPoly(ptsX, ptsY, n) {
+
+  Part13Scroller.prototype.drawFilledPoly = function (ptsX, ptsY, n) {
       if (n < 3) return;
       var minY = FRAME_H;
       var maxY = -1;
@@ -6618,9 +6814,10 @@
           }
         }
       }
-    }
+    };
 
-    stepVbl() {
+
+  Part13Scroller.prototype.stepVbl = function () {
       this.vbl++;
       // Authentic stock 14 MHz A1200 decrunch lead-in (4 VBLs past `$24:00`)
       if (this.vbl <= 4) return;
@@ -6721,9 +6918,10 @@
           }
         }
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part13Scroller.prototype.render = function (outFb, width, height) {
       var pal = this.pal;
       var fb96 = this.fb96;
       var lastRow = (FRAME_H - 1) * FRAME_W;
@@ -6751,8 +6949,7 @@
           }
         }
       }
-    }
-  }
+    };
     return { Part13Scroller: Part13Scroller };
   })();
   var Part13Scroller = __mod15.Part13Scroller;
@@ -6997,9 +7194,9 @@
     return packAbgr(r, g, b);
   }
 
-  class Part14End {
-    /** @param {Record<string, Uint8Array>} assets */
-    constructor(assets) {
+
+  /** @param {Record<string, Uint8Array>} assets */
+  function Part14End(assets) {
       this.fontRaw = assets['part14_font.bin'];
       var widthsRaw = assets['part14_widths.bin'];
       var palRaw = assets['part14_palette.bin'];
@@ -7102,7 +7299,8 @@
       this.reset();
     }
 
-    drawTextLine(line, baseY) {
+
+  Part14End.prototype.drawTextLine = function (line, baseY) {
       var totalW = 0;
       for (var i = 0; i < line.length; i++) {
         var ch = line[i];
@@ -7139,9 +7337,10 @@
         }
         penX += gw + 4;
       }
-    }
+    };
 
-    reset() {
+
+  Part14End.prototype.reset = function () {
       this.vbl = 0;
       this.starIdx = 0;
       this.beams = [];
@@ -7150,9 +7349,10 @@
       }
       this.beamLayer.fill(0);
       this.resetFly();
-    }
+    };
 
-    resetFly() {
+
+  Part14End.prototype.resetFly = function () {
       this.flyA0 = -385;
       this.flyA1 = -539;
       this.flyA2 = -231;
@@ -7160,9 +7360,10 @@
       this.flyPal.fill(BLACK_ABGR);
       for (var i = 1; i < 8; i++) this.flyPal[i] = this.flyRamp[20];
       this.flyCanvas.fill(BLACK_ABGR);
-    }
+    };
 
-    stepFlyVbl() {
+
+  Part14End.prototype.stepFlyVbl = function () {
       var d0 = this.flyA0 & 0x0FFE;
       var d1 = this.flyA1 & 0x0FFE;
       var d2 = this.flyA2 & 0x0FFE;
@@ -7264,9 +7465,10 @@
         this.flyA2 += 3;
         this.flyZ += 0x28;
       }
-    }
+    };
 
-    renderFly(outFb, width, height) {
+
+  Part14End.prototype.renderFly = function (outFb, width, height) {
       var flyCanvas = this.flyCanvas;
       if (width === SRC_W && height === SRC_H) {
         outFb.set(flyCanvas);
@@ -7293,9 +7495,10 @@
           outFb[dstBase + dx] = flyCanvas[srcBase + sx];
         }
       }
-    }
+    };
 
-    stepVbl() {
+
+  Part14End.prototype.stepVbl = function () {
       this.vbl++;
       this.starIdx = this.starIdx === 0 ? 7 : this.starIdx - 1;
 
@@ -7354,9 +7557,10 @@
         b.t0 += 2;
         b.age += 1;
       }
-    }
+    };
 
-    render(outFb, width, height) {
+
+  Part14End.prototype.render = function (outFb, width, height) {
       var fadeStep = this.vbl < FADE_STEPS.length ? FADE_STEPS[this.vbl] : 10;
 
       var pal32 = this.pal32Scratch;
@@ -7388,8 +7592,7 @@
           outFb[dstBase + dx] = pal32[colIdx];
         }
       }
-    }
-  }
+    };
     return { Part14End: Part14End };
   })();
   var Part14End = __mod16.Part14End;
@@ -7469,12 +7672,12 @@
     { id: 'part14_end',    pos: 0x27, row: 0x3F, label: '18/18 End Screen' },
   ]);
 
-  class DemoEngine {
-    /**
-     * @param {Record<string, Uint8Array>} assets - Map of all 56 extracted asset buffers.
-     * @param {number} [sampleRate=44100] - Audio sample rate for the built-in `ModPlayer`.
-     */
-    constructor(assets, sampleRate) {
+
+  /**
+   * @param {Record<string, Uint8Array>} assets - Map of all 56 extracted asset buffers.
+   * @param {number} [sampleRate=44100] - Audio sample rate for the built-in `ModPlayer`.
+   */
+  function DemoEngine(assets, sampleRate) {
       if (sampleRate === undefined) sampleRate = 44100;
       initFixedLut(assets['sin_lut.bin']);
       this.assets = assets;
@@ -7502,12 +7705,14 @@
       this.prevStage = ActiveStage.PART1_INTRO;
     }
 
-    syncWord() {
-      return this.lastSyncWord;
-    }
 
-    /** Exact master sequencer music-sync handoffs from `artifact/nexus7.exe` (`0x15a..0x402`). */
-    stageForSyncWord(sw) {
+  DemoEngine.prototype.syncWord = function () {
+      return this.lastSyncWord;
+    };
+
+
+  /** Exact master sequencer music-sync handoffs from `artifact/nexus7.exe` (`0x15a..0x402`). */
+  DemoEngine.prototype.stageForSyncWord = function (sw) {
       if (this.endReached) return ActiveStage.PART14_END;
       if (sw < 0x043A) return ActiveStage.PART1_INTRO;
       if (sw < 0x0500) return ActiveStage.PART2_GLITCH;
@@ -7525,13 +7730,15 @@
       if (sw < 0x272E) return ActiveStage.PART13_SCROLLER;
       if (sw < 0x273F) return ActiveStage.PART14_FLY;
       return ActiveStage.PART14_END;
-    }
+    };
 
-    currentStage() {
+
+  DemoEngine.prototype.currentStage = function () {
       return this.stageForSyncWord(this.lastSyncWord);
-    }
+    };
 
-    activePartLabel() {
+
+  DemoEngine.prototype.activePartLabel = function () {
       switch (this.prevStage) {
         case ActiveStage.PART1_INTRO: return '01/18: Opening Credits (DLTA Vortex)';
         case ActiveStage.PART2_GLITCH: return '02/18: Glitch Collapse ($04:3A)';
@@ -7560,9 +7767,10 @@
         case ActiveStage.PART14_END: return '18/18: End Screen (NEXUS 7 / MCMXCIV)';
         default: return 'Nexus 7';
       }
-    }
+    };
 
-    resetStage(stage) {
+
+  DemoEngine.prototype.resetStage = function (stage) {
       switch (stage) {
         case ActiveStage.PART1_INTRO: break;
         case ActiveStage.PART2_GLITCH: this.part2.glitchVbl = 0; break;
@@ -7581,13 +7789,14 @@
         case ActiveStage.PART14_FLY: this.part14.resetFly(); break;
         case ActiveStage.PART14_END: this.part14.reset(); break;
       }
-    }
+    };
 
-    /**
-     * Jumps directly to any stage (or special subpart `'part8_percept'` / `'part11_ball'`)
-     * and returns `{ pos, row }` so an external AudioWorklet can seek in lockstep.
-     */
-    jumpToStage(stageId) {
+
+  /**
+   * Jumps directly to any stage (or special subpart `'part8_percept'` / `'part11_ball'`)
+   * and returns `{ pos, row }` so an external AudioWorklet can seek in lockstep.
+   */
+  DemoEngine.prototype.jumpToStage = function (stageId) {
       if (stageId === 'part8_percept') {
         this.endReached = false;
         this.music.seek(0x12, 0x32);
@@ -7641,14 +7850,15 @@
 
       this.resetStage(stageId);
       this.prevStage = this.stageForSyncWord(this.lastSyncWord);
-      return { pos, row };
-    }
+      return { pos: pos, row: row };
+    };
 
-    /**
-     * Advances the active visual part by one 50 Hz PAL VBL tick.
-     * @param {number} [externalSyncWord] - Optional `(songPos << 8) | row` from Web Audio thread.
-     */
-    stepVbl(externalSyncWord) {
+
+  /**
+   * Advances the active visual part by one 50 Hz PAL VBL tick.
+   * @param {number} [externalSyncWord] - Optional `(songPos << 8) | row` from Web Audio thread.
+   */
+  DemoEngine.prototype.stepVbl = function (externalSyncWord) {
       if (this.paused) return;
       this.vblCount++;
 
@@ -7680,14 +7890,15 @@
         case ActiveStage.PART14_FLY: this.part14.stepFlyVbl(); break;
         case ActiveStage.PART14_END: this.part14.stepVbl(); break;
       }
-    }
+    };
 
-    /**
-     * Renders the current frame into a little-endian Canvas2D `Uint32Array` (`0xAABBGGRR`).
-     * Uses `this.prevStage` (last reset + stepped stage) so high-refresh renders never flash
-     * an un-stepped stage between audio callbacks and the next 50 Hz VBL tick.
-     */
-    render(outFb, width, height) {
+
+  /**
+   * Renders the current frame into a little-endian Canvas2D `Uint32Array` (`0xAABBGGRR`).
+   * Uses `this.prevStage` (last reset + stepped stage) so high-refresh renders never flash
+   * an un-stepped stage between audio callbacks and the next 50 Hz VBL tick.
+   */
+  DemoEngine.prototype.render = function (outFb, width, height) {
       switch (this.prevStage) {
         case ActiveStage.PART1_INTRO: this.part1.render(outFb, width, height); break;
         case ActiveStage.PART2_GLITCH: this.part2.renderGlitch(this.part1, outFb, width, height); break;
@@ -7706,8 +7917,7 @@
         case ActiveStage.PART14_FLY: this.part14.renderFly(outFb, width, height); break;
         case ActiveStage.PART14_END: this.part14.render(outFb, width, height); break;
       }
-    }
-  }
+    };
     return { ActiveStage: ActiveStage, STAGE_MENU: STAGE_MENU, DemoEngine: DemoEngine };
   })();
   var ActiveStage = __mod17.ActiveStage, STAGE_MENU = __mod17.STAGE_MENU, DemoEngine = __mod17.DemoEngine;
@@ -7746,12 +7956,12 @@
     return Promise.resolve();
   }
 
-  class WebAudioDriver {
-    /**
-     * @param {Uint8Array} modBytes - Complete `assets/nexus7.mod` binary.
-     * @param {(syncWord: number) => void} onVbl - Invoked for each 50 Hz PAL VBL tick.
-     */
-    constructor(modBytes, onVbl) {
+
+  /**
+   * @param {Uint8Array} modBytes - Complete `assets/nexus7.mod` binary.
+   * @param {(syncWord: number) => void} onVbl - Invoked for each 50 Hz PAL VBL tick.
+   */
+  function WebAudioDriver(modBytes, onVbl) {
       this.modBytes = modBytes;
       this.onVbl = onVbl;
       this.ctx = null;
@@ -7770,18 +7980,19 @@
       this._schedTimer = 0;
     }
 
-    /**
-     * Unlocks the browser `AudioContext` synchronously inside a user gesture.
-     * Safe on legacy iOS 9 `webkitAudioContext` where `resume()` may return void.
-     */
-    unlock() {
+
+  /**
+   * Unlocks the browser `AudioContext` synchronously inside a user gesture.
+   * Safe on legacy iOS 9 `webkitAudioContext` where `resume()` may return void.
+   */
+  WebAudioDriver.prototype.unlock = function () {
       var AudioCtx = _G.AudioContext || _G.webkitAudioContext;
       if (!AudioCtx) {
         return Promise.reject(new Error('Web Audio API is not supported in this browser.'));
       }
       if (!this.ctx) {
         this.ctx = new AudioCtx();
-        this.gainNode = this.ctx.createGain();
+        this.gainNode = this.ctx.createGain ? this.ctx.createGain() : this.ctx.createGainNode();
         this.gainNode.gain.value = this.muted ? 0.0 : 1.0;
         this.gainNode.connect(this.ctx.destination);
       }
@@ -7802,17 +8013,18 @@
       } catch (_) {}
 
       return p;
-    }
+    };
 
-    /**
-     * Initializes Web Audio inside a user gesture.
-     * @param {number} [pos=0] - Initial song order position.
-     * @param {number} [row=0] - Initial pattern row.
-     * @param {boolean} [startPaused=false] - Keep audio silent until `setPaused(false)` (worklet)
-     *   or start after `delaySec` seconds directly on the hardware clock (buffer fallback).
-     * @param {number} [delaySec=0] - Optional hardware-timed pre-roll delay in seconds.
-     */
-    start(pos, row, startPaused, delaySec) {
+
+  /**
+   * Initializes Web Audio inside a user gesture.
+   * @param {number} [pos=0] - Initial song order position.
+   * @param {number} [row=0] - Initial pattern row.
+   * @param {boolean} [startPaused=false] - Keep audio silent until `setPaused(false)` (worklet)
+   *   or start after `delaySec` seconds directly on the hardware clock (buffer fallback).
+   * @param {number} [delaySec=0] - Optional hardware-timed pre-roll delay in seconds.
+   */
+  WebAudioDriver.prototype.start = function (pos, row, startPaused, delaySec) {
       if (pos === undefined) pos = 0;
       if (row === undefined) row = 0;
       if (startPaused === undefined) startPaused = false;
@@ -7849,9 +8061,10 @@
           self.mode = 'buffer';
         });
       });
-    }
+    };
 
-    _initWorklet(pos, row, startPaused) {
+
+  WebAudioDriver.prototype._initWorklet = function (pos, row, startPaused) {
       var self = this;
       var code = buildModPlayerWorkletCode();
       var blob = new Blob([code], { type: 'application/javascript' });
@@ -7884,9 +8097,10 @@
         node.connect(self.gainNode);
         self.workletNode = node;
       });
-    }
+    };
 
-    _initBufferScheduler(pos, row, delaySec) {
+
+  WebAudioDriver.prototype._initBufferScheduler = function (pos, row, delaySec) {
       var self = this;
       var player = new ModPlayer(this.modBytes, this.ctx.sampleRate);
       player.seek(pos, row);
@@ -7903,9 +8117,10 @@
       this._schedTimer = setInterval(function () {
         self._pumpBufferQueue();
       }, 200);
-    }
+    };
 
-    _clearScheduledBuffers() {
+
+  WebAudioDriver.prototype._clearScheduledBuffers = function () {
       for (var i = 0; i < this._activeSources.length; i++) {
         try {
           if (typeof this._activeSources[i].stop === 'function') this._activeSources[i].stop(0);
@@ -7914,9 +8129,10 @@
       }
       this._activeSources.length = 0;
       this._vblTimeline.length = 0;
-    }
+    };
 
-    _pumpBufferQueue() {
+
+  WebAudioDriver.prototype._pumpBufferQueue = function () {
       if (this.mode !== 'buffer' && !this.fallbackPlayer) return;
       if (!this.ctx || !this.fallbackPlayer || this.paused) return;
 
@@ -7966,13 +8182,14 @@
         this._nextChunkTime = chunkStart + chunkDur;
         built++;
       }
-    }
+    };
 
-    /**
-     * Flushes any scheduled VBL ticks whose hardware `AudioContext.currentTime`
-     * has arrived (no-op in `AudioWorklet` mode where ticks arrive via port).
-     */
-    pollVbls() {
+
+  /**
+   * Flushes any scheduled VBL ticks whose hardware `AudioContext.currentTime`
+   * has arrived (no-op in `AudioWorklet` mode where ticks arrive via port).
+   */
+  WebAudioDriver.prototype.pollVbls = function () {
       if (this.mode !== 'buffer' || !this.ctx || this.paused) return;
       var now = this.ctx.currentTime;
       var tl = this._vblTimeline;
@@ -7987,9 +8204,10 @@
       if (this._nextChunkTime < now + LOOKAHEAD_SEC) {
         this._pumpBufferQueue();
       }
-    }
+    };
 
-    seek(pos, row) {
+
+  WebAudioDriver.prototype.seek = function (pos, row) {
       if (row === undefined) row = 0;
       if (this.workletNode) {
         this.workletNode.port.postMessage({ type: 'seek', pos: pos, row: row });
@@ -8001,9 +8219,10 @@
           this._pumpBufferQueue();
         }
       }
-    }
+    };
 
-    setPaused(paused) {
+
+  WebAudioDriver.prototype.setPaused = function (paused) {
       this.paused = !!paused;
       if (this.workletNode) {
         this.workletNode.port.postMessage({ type: 'pause', paused: this.paused });
@@ -8024,9 +8243,10 @@
           if (rp && typeof rp.catch === 'function') rp.catch(function () {});
         }
       }
-    }
+    };
 
-    setMuted(muted) {
+
+  WebAudioDriver.prototype.setMuted = function (muted) {
       this.muted = !!muted;
       if (this.gainNode && this.ctx) {
         if (typeof this.gainNode.gain.setValueAtTime === 'function') {
@@ -8035,9 +8255,10 @@
           this.gainNode.gain.value = this.muted ? 0.0 : 1.0;
         }
       }
-    }
+    };
 
-    dispose() {
+
+  WebAudioDriver.prototype.dispose = function () {
       if (this._schedTimer) {
         clearInterval(this._schedTimer);
         this._schedTimer = 0;
@@ -8059,8 +8280,7 @@
         this.ctx = null;
       }
       this.mode = 'idle';
-    }
-  }
+    };
     return { WebAudioDriver: WebAudioDriver };
   })();
   var WebAudioDriver = __mod18.WebAudioDriver;
@@ -8091,6 +8311,10 @@
   var _G = typeof globalThis !== 'undefined'
     ? globalThis
     : (typeof window !== 'undefined' ? window : self);
+
+  var _raf = typeof requestAnimationFrame === 'function'
+    ? requestAnimationFrame
+    : (typeof webkitRequestAnimationFrame === 'function' ? webkitRequestAnimationFrame : function (fn) { return setTimeout(fn, 16); });
 
   var CANVAS_W = 640;
   var CANVAS_H = 256;
@@ -8472,7 +8696,7 @@
       var slowFrames = 0;
 
       function renderLoop() {
-        rafId = requestAnimationFrame(renderLoop);
+        rafId = _raf(renderLoop);
         if (!started || engine.paused) return;
 
         // Flush hardware-clock-locked VBLs when running on AudioBuffer fallback
@@ -8536,7 +8760,7 @@
             engine.render(fb32, renderW, renderH);
             presentFrame();
             if (hudVisible) updateHud();
-            if (!rafId) rafId = requestAnimationFrame(renderLoop);
+            if (!rafId) rafId = _raf(renderLoop);
           }, waitMs);
         }, function (err) {
           starting = false;
