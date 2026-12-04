@@ -403,9 +403,299 @@
   var SIN_PERIOD = __mod0.SIN_PERIOD, SIN_MASK = __mod0.SIN_MASK, SIN_TABLE_LEN = __mod0.SIN_TABLE_LEN, SIN_LUT = __mod0.SIN_LUT, initFixedLut = __mod0.initFixedLut, sinQ8 = __mod0.sinQ8, cosQ8 = __mod0.cosQ8, IS_BIG_ENDIAN = __mod0.IS_BIG_ENDIAN, packAbgr = __mod0.packAbgr, xrgbToAbgr = __mod0.xrgbToAbgr, abgrR = __mod0.abgrR, abgrG = __mod0.abgrG, abgrB = __mod0.abgrB, divTrunc = __mod0.divTrunc, clamp = __mod0.clamp, isqrt = __mod0.isqrt, readU16LE = __mod0.readU16LE, readI16LE = __mod0.readI16LE, readU32LE = __mod0.readU32LE, readI32LE = __mod0.readI32LE, readU16BE = __mod0.readU16BE, readI16BE = __mod0.readI16BE, readU32BE = __mod0.readU32BE, readAbgrPalette = __mod0.readAbgrPalette;
 
   /* ==========================================================================
-   * MODULE: web/js/assets.js
+   * MODULE: web/js/engine/wide_bg_wings.js
    * ========================================================================== */
   var __mod1 = (function () {
+  /**
+   * ============================================================================
+   * Nexus 7 — 16:9 Widescreen 2-Bit Nebula Wing Extensions (`52px` L + `52px` R)
+   * ============================================================================
+   *
+   * Extends Andromeda's two 3-color (2-bit) Deluxe Paint stippled nebula backdrops
+   * from 4:3 (`320×256`) to native PAL 16:9 LoRes (`424×256` = `52 + 320 + 52`):
+   *   - `'part04'`  -> shared by Parts 4, 5, 6, and 7 (Golden Sphere, Gouraud Pulse,
+   *                    Jagged Crack Shutter, and Volumetric Beams / Disco Ball).
+   *   - `'part11b'` -> Part 11B (Celtic Swirl Phong Sphere).
+   *
+   * The center `320×256` pixels are ALWAYS copied verbatim from the original 1994
+   * Amiga bitmaps at runtime — only the new `52px` left and `52px` right wings are
+   * stored here as 2-bit-packed Amiga color indices (`1..3`), so every live Copper
+   * palette fade, negative strobe, crack split, and bitplane remap works natively!
+   */
+
+  var SRC_W = 320;
+  var SRC_H = 256;
+  var WING_W = 52;
+  var WIDE_W = 424;
+
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var B64_LUT = new Uint8Array(128);
+  for (var i = 0; i < B64_CHARS.length; i++) {
+    B64_LUT[B64_CHARS.charCodeAt(i)] = i;
+  }
+
+  function decodeBase64(str) {
+    var len = str.length;
+    var pad = 0;
+    if (len > 0 && str.charCodeAt(len - 1) === 61) pad++;
+    if (len > 1 && str.charCodeAt(len - 2) === 61) pad++;
+    var out = new Uint8Array(((len * 3) >>> 2) - pad);
+    var oi = 0;
+    for (var i = 0; i < len; i += 4) {
+      var c0 = B64_LUT[str.charCodeAt(i) & 127];
+      var c1 = B64_LUT[str.charCodeAt(i + 1) & 127];
+      var c2 = B64_LUT[str.charCodeAt(i + 2) & 127];
+      var c3 = B64_LUT[str.charCodeAt(i + 3) & 127];
+      var v = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+      out[oi++] = (v >>> 16) & 0xFF;
+      if (oi < out.length) out[oi++] = (v >>> 8) & 0xFF;
+      if (oi < out.length) out[oi++] = v & 0xFF;
+    }
+    return out;
+  }
+
+  var PART04_WINGS_B64 = (
+    'qqqqqqqqqqqqqqqqqqqqqqrq////qur///+qqqqqqqqqqqqqqqqqqqqqqur///+r+v///6qqqqqqqqqqqqqqqqqqqqqq6v//' +
+    '//r/////qqqqqqqqqqqqqqqqqqqqqqqq/v//6v////+qqqqqqqqqqqqqqqqqqqqqqqr+/7+q/////6qqqqqqqqqqqqqqqqqq' +
+    'qqqqqv7/r6r+////qqqqqqqqqqqqqqqqqqqqqqqq/v+/qv////+qqqqqqqqqqqqqqqqqqqqqqqr6//+q/////6qqqqqqqqqq' +
+    'qqqqqqqqqqqqqv7/////////qqqqqqqqqqqqqqqqqqqqqqqq/v////////+qqqqqqqqqqqqqqqqqqqqqqqr//////////6qq' +
+    'qqqqqqqqqqqqqqqqqqqqqv//////////qqqqqqqqqqqqqqqqqqqqqqqq//////////+qqqqqqqqqqqqqqqqqqqqqqqr/////' +
+    '///q/6qqqqqqqqqqqqqqqqqqqqqqqv7//////+r/qqqqqqqqqqqqqqqqqqqqqr7q//////+/qv+qqqqqqqqqqqqqqqqqqqqq' +
+    'qvr//+///6+q/qqqqqqqqqqqqqqqqqqqqqqq/v//////q6r6qqqqqqqqqqqqqqqqqqqqqqr//////6+quqqqqqqqqqqqqqqq' +
+    'qqqqqqqqqv//////qqr+qqqqqqqqqqqqqqqqqqqqqqqq//////+qqrqqqqqqqqqqqqqqqqqqqqqqqqr//////6qqqqqqqqqq' +
+    'qqqqqqqqqqqqqqqvqv7/////v6qqqqqqqqqqqqqqqqqqqqqq6r+q/v////+/qqqqqqqqqqqqqqqqqqqqqqr6/6r+/////7+q' +
+    'qqqqqqqqqqqqqqqqqqqqqvr/q///////r6qqqqqqqqqqqqqqqqqqqqqq/v+r//////+qqqqqqqqqqqqqqqqqqqqqqqr6/+r/' +
+    '/////6qqqqqqqqqqqqqqqqqqqqqqqur/6v//////qqqqqqqqqqqqqqqqqqqqqqqqqr+q//////+vqqqqqqqqqqqqqqqq6qqq' +
+    'qqqq6v//////+v+qqqqqqqqqqqqqqqqqqqqqvqr/67/6/7/+/6qq6qqqqqqqqqqqqqqqqqr/6v+qv/r/v/7/qqqqqqqqqqqq' +
+    'qqqqqqqqqv/q/6r/+v+//v+qqqqqqqqqqqqqqqqqqrqq/+r/6v/////6/6qqqqqqqqqqqrqqqqqqqqq/6v/q//////q/qqqq' +
+    'qqqqqqqqqqqqqqqqqv/6//////+qqq+qqqqqqqqqqqqqqqqqqqqq/////////6qqqqqqqqqqqqqqqqqqqqqqqqr/////////' +
+    'qqqqqqqqqqqqqqqqqqqqqqqqqv////////+rqqqqqqqqqqqqqqqqqqqqqqqq/////////6uqqqqqqqqqqqqqqqqqqqrqr6r/' +
+    '////////q6qqqqqqqqqqqqqqqqqqqlq16v////////+qqqqqqqqqqqqqqqqqqqqqVtV6/////7+q/6qqqqqqqqqqqqqqqqqq' +
+    'qqpW1Vr/////q6r+qqqqqqqqqqqqqqqqqqqqql6VWv/////rv/6qqqqqqqqqqqqqqqqqqqq+WrVX//////7//6uqqqqqqqqq' +
+    'qqqqqqqqqtXq71X///+//v//r6qqqqqqqqqqqqqqqqpqVanqV7/q/7/+//+vqqqqqqqqqqqqqqqqqnpVqapXv+r/r/7//6+q' +
+    'qqqqqqqqqqqqqqqqalWpele/6v+r/v//q6qqqqqqqqqqqqqqqqrqVa1eq//q/6v///+rqqqqqqqqqqqqqqqqqqpXtVep////' +
+    'qv///6qqqqqqqqqqqqqqqqqqqnpVVa3/6r+q/v+/qqqqqqqqqqqqqqqqqqqqqlVVtb+vqqr+/6+qqqqqqqqqqqqqqqqqqqqq' +
+    'VVVVr7+qqvr/q6qqqqqqqqqqqqqqqqqqqmpVVVWqv6qq6r+qqqqqqqqqr6qqqqqqqqqqWlVVVaqvqqqqqqqqqqqqqqq1qqqq' +
+    'qqqqqqpXVVVVqqqqqqqq6qqqqqqqqtWqqqqqqqqqqlZVVVWqqqqqqqr+qqqqqqqq1aqqqqqqqqqqVlVVVaqqqqqqqv6rqqqq' +
+    'qqrVqqqqqqqqqqpWVVVVqqqqqqqq6qqqqqqqqrWqqqqqqqqqqlp9VVWqqqqqqqqqqqqqqqqqquqqqqqqqqqqWulVVaqqqqqq' +
+    'qqqqqqqqqqqqWquqqqqqqqpaqVVVqqqqqqqqqqqqqqqqqqpeqaqqqqqqql+r9VeqqqqqqqqqqqqqqqqqrV6rqqqqqqrqVfqr' +
+    'VqqqqqqqqqqqqqqqqqrVeqqqqqqqqmpVWv1XqqqqqqqqqqqqqqqqqlWrqqqqqqqqalVaVVWqqqqqqqqqqqqqqqqqVamqqqqq' +
+    'qqqqlV5VVaqqqqqqqqqqqqqqqqpVq6qqqqqqqqquV1VVqqqqqqqqqqqqqqqqqlWtqqqqqqqqqqpVVVWqqqqqqqqqqqqqqqqq' +
+    'VaWqqqqq6qvq91VVVaqqqqqqqqqqqqqqqqpVtaqvqqpaqV5VVVVVqqqqqqqqqqqqqqqqqlVV65Wqq1qtVlVVVVWqqqqqqqqq' +
+    'qqqqqqquVVVtlaqqWpVWVVVVraqqqqqqqqqqqqqqqqpVVVWVqqpaVVVVVVWtqqqqqqqqqqqqqqqqqlVVVb2qqnpVVVVVVe2q' +
+    'qqqqqqqqqqqqqqqqVVVVq6q//lVVVdVXVaqqqqqqqqqqqqqqqqpeVVVVVVVVVVVVrV5VqqqqqqqqqqqqqqqqqmpVVVVVVVVV' +
+    '1deqeq2qqqqqqqqqqqqqqqqqqn9VVVVVVVXVt3rlq6qqqqqqqqqqqqqqqqqqelVVVVVVVVW1VpWqqqqqqqqqqqqqqqqqqqrq' +
+    'VVVVVVVVVbVWlaqqqqqqqqqqqqqqqqqqqqpXVVVVVVVVtVaVqqqqqqqqqqqqqqqq/qqqql5VVVVVVVWVXrWqqqqqqqqqqqqq' +
+    'qqrXqqqqXlVVVVVVVdVapaqqqqqqqqqqqqqq6lWrqqpeVVVVVXtVVav+qqqqqqqqqqqqqqpqVa2q/ldVVVVV6tfVquqqqrqq' +
+    'qqqqqqqqqmpVrapXVbVVVVWqqq+qqqq66q+qqqqqqqqqalXt6lVVrVZVVaqqqqqqqv7qtaqqqqqqqqqqV3vqVVWrV/VVq6qq' +
+    'qqqq/qq+qqqqqqqqqqq6eqpXVatVrVatqqqqqqr6qqqqqqqqqqqqqqp6qlet6lWperWqqqqqqnqrqqqqqqqqqqqqqmqqXqt6' +
+    '1arqlaqqqqqqXqmnqq6qqqqqqqqqaqqqql7Vqqq3uqqqqqpX/bWqvqqqqqqqqqrqqqqqXlWqqqq6qqqqqlVV1areqqqqqqqq' +
+    'qqqqqqpeVaqqqr6qqqqqVVVVr96qqqqqqqrqq6qqqnrVqqqqqqqqr6pVVVX1laqqqqqqqnqlqqqqarWqqqqqqqqqqlVXVVXV' +
+    'qqqqqqqqXrWqqqqqqqqqqqqqqqqqtV5VVdW/qqqq+qpWVaqqqqqqqqqqqqqqqqql/lVVVdWqqqp6q1dVqqqqqqqqqqqqqqqq' +
+    'qqWqX1VVtaqqqlqpV1Wqqqqqqqqqqqqqqqqqtap6VVWlqqqqeqtXVaqqqqqqqqqqqqqqqqq1+u9VfaWqqqqqqlZVqqqqqqqq' +
+    'qqqqqqqqqq1W9VV9paqq6quqV1Wqqqq6qqqqqqqqqqqqq1e1X1W1qqp6rapVVaqqqrqqqqqqqqqqqqqrVbVeVfXqqnq16lVV' +
+    'qqqquqqqqqqqqqqqqqpVtV5VVV+rXtV6VVWqqqqqqqqqqqqqqqqqqle1XlVVVf1XlV5VVaqqqqqqqqqqqqqqqqqqVq1eVVVV' +
+    'VVXVXtVXqqqqqqqqqqqqqqqqqqr+q15VVVVVVdVXvV6qqqqqqqqqqqqqqqqqqqqqXlVVVVXVV1Wreqqqqqqqqqqqqqqqqqqq' +
+    'qqpXVVVVVa1e1arqqqqqqqquqqqqqqqqqqqqalXVelVVrerXqqqqqqqqqqeqqqqqqqqqqqpqVbXqVVWtql+qqqqqqqqqrqqq' +
+    'qqqqqqqqqqpXtapXVfWq/qqqqqqqqqqqqqqqqqqqqqqqqle1qldVVauqqqqqqqqqqqqqqqqqqqqqqqqqXtXqVfVfq6qq6qqq' +
+    'qqqqqqqqqqqqqqqqqqp6VX9VrfqqqqpqqqqqqqqqqqqqqqqqqqqqqupVVVWt+qqqquqqqqqqqqqqqqqqqqqqqqqqqldVVa1e' +
+    'vfqqqqqqqqqqqqqqqqqqqqqqqqqq/lVVrVdVX7WqqqqqqqqqqqqqqqqqqqqqqqrqVVX9V1VV1aqqqqqqqqqqqqqqqqqqqqqq' +
+    '6qpWVVVV9VeVqqqqqqqqqqqqqr6qqqqqqqp6q17Vf3+1X7Wqqqqqqqqqqqrq/6uqqqqqquqpXrXqfrV6taqqqqqqqqqqqvr/' +
+    'q6qqqqqqqqtepape1V61qqqqqqqqqqqq+v+rqqqqqqqqql6tqldVX7Wqqqqqqqqqqur7/6uqqqqqqqqqV6WqV1Vftaqqqqqq' +
+    'qqqq+v//q6qqqqqqqvpVlepXVXtVq6qqqqqqqqr67//rq6qqqqqqelXV+1dV61Wtqqqqqqqqqvrvr/6v/qqqqqp6VVWtXtWq' +
+    'VaWqqqqqqqqq6v+v/r//qqqqqnrVf616tapVpaqqqqqqqqqq/7/+v/+qqqqqarXqr6q/qletqqqqqqqqqur///6//qqqqqrq' +
+    'paqvqr/6X62qqqqqqqqq6v//66+6qqqqquqtqv7q1V71qqqqqqqqqv/r//+rr6qqqqqqqquqXutVX7Wqqqqqqqrq/////6u/' +
+    'qqqqqqqqqqpe7dVX1aqqqqqqqvr/////6///qqqqqqqqqlf9/VfVqqqqqqqq+v/////q//+qqqqqqqqqVlX9V5Wqqqqqqqr6' +
+    '/7//v+r//6qqqqqqqqpedVVVtaqqqqqqqur/r/6//v//qqqqqqqqqvqvX/2rqqqqqqqq6v+vqvr///+qqqqqqqqqqqp6taqq' +
+    'qqqqqqqq/qqq/v///6qqqqqqqqqqrl61qqqqqqqqqqqqqqr/////qqqqqqqqqqq1XrWqqqqqqqqqqqqq6v////+qqqqqqqqq' +
+    '6rV6taqqqqqqqqqq6qr6/////6qqqqqqqqqqr/qvqqqqqqqqqqqqqvr/////qqqqqqqqqqqqqqqqqqqqqqqqqqqq+v////+q' +
+    'qqqqqqqqqqqqqqqqqqqqqqqqqqqq+v///6qqqqqqqqqqqqqqqqqqqqqqqqqqqqr6////qqqqqqqqqqqqqqqqqqqqqqqqqqqu' +
+    '6v////+qqqqqqqqqqqqqqqqqqqqqqqqqqrr6/////6qqqqqqqqqqqqqqqqqqqqqqqqqqqv//////qqqqqqqqqqqqqqqqqqqq' +
+    'qqqqqqqq//////+qqqqqqqqqqqqqqqqqqqqqqqqqqqr//////6qqqqqqqqqqqqqqqqqqqqqqqqqqqv7/////qqqqqqqqqqqq' +
+    'qqqqqqqqqqqqqqqq//////+qqqqqqqqqqqqqqqqqqqqqqqqqqqr//////qqqqqqqqqqqqqqqqqqqqqqqqqqq6v////+qqqqq' +
+    'qqqqqqqqqqqqqqqqqqqqqqr6////v6qqqqqqqqqqqqqqqqqqqqqqqqqqqv7///+vqqqqqqqqqqqqqqqqqqqqqqqqqqqq/v+v' +
+    '/6+qqqqqqqqqqqqqqqqqqqqqqqqqqq7//+//r6qqqqqqqqqqqqqqqqqqqqqqqqqq////6v+vqqqqqqqqqqqqqqqqqqqqqqqq' +
+    'qur////q/6+qqqqqqqqqqqqqqqqqqqqqqqqq6v///+r/r6qqqqqqqqqqqqqqqqqqqqqqqqr6////7/+qqqqqqqqqqqqqqqqq' +
+    'qqqrqqqqqv7///+vr6qqqqqqqqqqqqqqqqqqqquvqqqq+u////+rqqqqqqqqqqqqqqqqqqqqq6+qqqr6////v6qqqqqqqqqq' +
+    'qqqqqqqqqqqvq6qqqvr///+vqqqqqqqqqqqqqqqqqqqqqv+qqqqq+v///6+qqqqqqqqqqqqqqqqqqqqq/6/qv6r6////r6qq' +
+    'qqqqqqqqqqqqqqqqqqr/v/r/qv7///+/qqqqqvqqqqqqqqqqqqqqqv///v+r/////7+qqqqq/6uqqqqqqqqqqqqq///+////' +
+    '////r6qqqq7/q6qqqqqqqqqqqqr///+v/v///7+qqqqq//+rqqqqqqqqqqqqqv///6v/////r6qqqqr//6uqqqqqqqqqqqqq' +
+    '////7/////+vqqqqqv//q6qqqqqqqqqqqqr//////////7+qqqqq/6uqqqqqqqqqqqqqqv//////////v6qqqqr//6qqqqqq' +
+    'qqqqqqqq////////////qqqqqv//qqqqqqqqqqqqqqr//////////6uqqqqq//+rqqqqqqqqqqqqqv/////6////r6qqqqr/' +
+    '/6+qqqqqqqqqqqqq////v+r///+rqqqqqv//r6qqqqqqqqqqqqr///+v6v/v/6qqqqqq//+vqqqqqqqqqqqqqv///6uq/r6+' +
+    'qqqqqqr//6uqqqqqqqqqqqqq////q6r+/6qqqqqqqv/7qqqqqr6qqqqqqqqv/v+6/r//qqqqqqqq//qqqqrq/6qqqqqqqqr6' +
+    '///////+q6qqqqqq+qqqqur/qqqqqqqqqqr/6/////6vqqqqqqv+q6qq6v+rqqqqqqqqqv/v//+v/q+qqqqqq/6rqqrq/6uq' +
+    'qqqqqqrq/+///6v6q6qqqqr//6+qqqr/qqqqqqqqqur/7///q6qqqqqqqv//r6qqr/6rqqqqqqqqqv/v//+rqqqqqqqq////' +
+    'v+7//7+qqqqqqqqq/uv///6qqqqqqqr//////////6qqqqqqquqqqv+//quqqqqqqv//////////q6qqqqqq6quq+q/++6+q' +
+    'qqqq//////////+rqqqqqqqqqqqqqvr+v6qqqqr//////////6+qqqqqqqqqqqqqqv6/qqqqqv//////////r6qqqqqqqqqq' +
+    'qqqq/r+qqqqq//////////+vqqqqqqqqqqqqqqr6r6qqqqr//////////6+qqqqqqqqqqqqrqqqqqqqqqv///////////6uq' +
+    'qqqqqqqqqqqqqqqqqqqq+v////////+/qqqqqqqqqqqqqqqqqqqqqqrq/+r//////6+qqqqqqqqqqqqqqqqqqqqqquq/qv7/' +
+    '////r6qqqqqqqqqqqqqqqqqqqqqq6q+q/v////+rqqqqqqqqqqqqqqqqqqqqqqr6q6r+/////6qqqqqqqqqq6quqqqqqqqqq' +
+    'quqrqv7/////q6qqqqqqqqrqq6qqqqqqqqqq6q+qqv7///+vqqqqqqqqqqqqqqqqqqqqqqrqv6qq6v///6+qqqqqqqqqqqqq' +
+    'qqqqqqqqquqvqqrq////r6qqqv6qqqqqqqqqqqqqqqqqqqqqqqr///+/+q+q/qqqqqqqqqqqqqqqqqqrqqqqqv7////+v6r+' +
+    'qqqqqqqqqqqqqqqqqqqqqqqq/v////+/qv6qqqqqqqqqqqqqqqqqqqqqqqr+/////7+q76qqqqqqqqqqqqqqqqqqqqqq6v//' +
+    '////v6r+qqqqqqqqqqqqqqqqqqqqqqr6+///////qv6qqqqqqqqqqqqqqqqqqqqqqvr//////////6qqqqqqqqqqqqqqqqqq' +
+    'qqqq+v//////////qqqqqqqqqqqqqqqqqqqqqqr++v////////+qqqqqqqqqqqqqqqqqqqqqqv76/////////6qqqqqqqqqq' +
+    'qqqqqqqqqqqq+v//////////qqqqqqqqqqqqqqqqqqqqqqqq//////////+qqqqqqqqqqqqqqqqqqqqqqqr+/////////6qq' +
+    'qqqqqqqqqqqqqqqqqqqqqv7+////////qqqqqqqqqqqqqqqqqqqqqqqq/v7///////+qqqqqqqqqqqqqqqqqqqqqqqr+////' +
+    '///7/6qqqqqqqqqqqqqqqqqqqqqqqqqq+v////r/qqqqqqqqqqqqqqqqqqqqqqqqqqr+////+v+qqqqqqqqqqqqqqqqqqqqq' +
+    'qqqqqv7////q/6qqqqqqqqqqqqqqqqqqqqqqqqqq/v///6q/qqqqqqqqqqqqqqqqqqqqqqqqqr7/////qv6qqqqqqqqqqqqq' +
+    'qqqqqqqqqqqq/v///7+q/6qqqqqqqqqqqqqqqqqqqqqqqqr6////v6r/qqqqqqqqqqqqqqqqqqqqqqqqqur/////qv+qqqqq' +
+    'qqqqqqqqqqqqqqqqqqqq6v//r/6r/qqqqqqqqqqqqqqqqqqqqqqqqqrq//+r/q+6qqqqqqqqqqqqqqqqqqqqqqqqqqr//6v+' +
+    'v6qqqqqqqqqqqqqqqqqqqqqqqqqqqv//q/7/qqqqqqqqqqqqqqqqqqqqqqqqqqqq//////+qqqqqqqqqqqqqqqqqqqqqqqqq' +
+    'qqr/////v6qqqqqqqqqqqqqqqqqqqqqqqqqqqv////+vqqqqqqqqqqqqqqqqqqqqqqqqqqrq///v//+rqqqqqqqqqqqqqqqq' +
+    'qqqqqqqqqur//6/+/6+qqqqqqqqqqqqqqqqqqqqqqqqq6v//r/7/v6qqqqqqqqqqqqqqqqqqqqqqqqqq//+v/v+/qqqqqqqq' +
+    'qqqqqqqqqqqqqqqqqqr+/6/+/7+qqqqqqqqqqqqqqqqqqqqqqqqqqv7/6v/+/6qqqqqqqqqqqqqqqqqqqqqqqqqq/q/qr///' +
+    'qqqqqqqqqqqqqqqqqqqqqqqqqqr+q6rr//+qqqqqqqqqqqqqqqqqqqqqqqqqqqqqquv//6qqqqqqqqqqqqqqqqqqqqqqqqqq' +
+    'qqqq6///qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqrv//8='
+  );
+
+  var PART11B_WINGS_B64 = (
+    'VVVVVVVVVVVVVVVVVVVVVVVVVa1WuaqqqqpVVVVVVVVVVVVVVVVVVVVVVVVVqVapqqqqqlVVVVVVVVVVVVVVVlVVVVVVVVWl' +
+    'VqWqqqqqVVVVVVVVVVVVVVVWVVVVVVVVVZVWv6qqqqpVVVVVVVVVVVVVVVVVVVVVVVVVVVWqqqmqqlVVVVVVVVVVVVVVVVVV' +
+    'VVVVVX1VVapqraqqVVVVVVVVVVVVVVVVVVVVVVVVrVVVqqqtqqpVVVVVVVVVVVVVVVVVVVVVVVWVVVWpqq+qqlVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVWpqqqqVVVVVVVVVVVVVVVVVVVVVVVVVVVVVaWqqqpVVVVVVVVVVVVVVVVVVVVVVVVVVVX9uqqqqlVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVbmqqqqqVVVVVVVVVVVVVVVVVVVVVVVVVVVVqapqqqpVVVVVVVVVVVVVVVVVVVVVVVVVVVWr' +
+    'qlWpqlVVVVVVVVVVVVVVVVVVVVVVVVVVVauqVauqVVVVVVVVVVVVVVVVVVVVVVVVVVVVpar5qqpVVVVVVVVVVVVVVVVVVVVV' +
+    'VVVVVVVVaqmqqlVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVlaqqVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVWVqqpVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVWqqlVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVauqVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVr6pVVVVV' +
+    'VVVVVVVVVVVVVV1VVVVVVVVVXVWtqlVVVVVVVVVVVVVVVVVVlVVVVVVVVVVtVamqVVVVVVVVVVVVVVVVVVVpVVVVVVVVVWVV' +
+    'qapVVVVVVVVVVVVVVVVVVaVVVVVVVVVVVdWrqlVVVVVVVVVVVVVVVVVVpVVVVVVVVVVV1aqqVVVVVVVVVVVVVVVVVVatVVVV' +
+    'VVVVVVXVqqpVVVVVVVVVVVVVVVVVVm1VVVVVVVVVVVVaqVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVWtVVVVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVX6lVVVVVVVVVVVVVVVVVVV9VVVVVVVVVVdVaqVVVVVVVVVVVVVVVVVXVVlVVVVVVVVVV1VqpVVVVVVVV' +
+    'VVVVVVVVVb9qVVdVVVVV9VXVqqlVVVVVVVVVVVVVVVVVq2pVWlVVVVW1VtWqmlVVVVVVVVVZVVVVVVWqWlVVVVVVVZVWValV' +
+    'VVVVVVVVVWlVVVVVVWpVVVVVVVVVVVZVa1VVVVVVVVVVZVVVVVVVVlVVVVVVVVVVVVVbVVVVVVVVVVVVVVVVVVVWVbVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVVVVpVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV1W9VVVVVVVVVVVVV1VVVVVVVVVVVVVVVVVW6' +
+    'qvVXVVVVVVVVVVW1VVVVVVVVVVVVVVVVVWqqpVpVVVVVVVVVVbVVVVVVVVVVVVVVVVVV6mqlWlVVVVVVVVVVrVVVVVVVVVVV' +
+    'VVVVVVWqapVWVVVVVVVV1f+rVVVVVVVVVVVVVVVVVapqVVVVVVVVVVW1qqpVVVVVVVVVVVVVVVVVqqpVVVVVVVVVVZWqalVV' +
+    'VVVVVVVVVVVVVVWqqlpVVVVVVVVVVapqVVVVVVVVVVVVVVVVVaqqWlVVVVVVVVVVqlpVVVVVVVVVVVVVVVVVqqpaVVVVVVVV' +
+    'VVWqVlVVVVVVVVVVVVVVVVWqqmpVVVVVVVVVVaVWVVVVVVVVVVVVVVVVVaqqalVVVVVVVVVVlVZVVVVVVVVVVVVVVVVVqqqq' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVWqqqpWVVVVVVVVVVVVVVVVVVVVVVVVVVVVVaqqqlpVVVVVVVVVVVVVVVVVVVVVVVVV' +
+    'VVVVqmqrWlVVVVVVVVX1VVVVVVVVVVVVVVVVVVWqaqtaVVVVVVVVVbVWVVVVVVVVVVVVVVVVVapqqlpVVVVVVVVVrVpVVVVV' +
+    'VVVVVVVVVVVVqmmqVpVVVVVVVVWtalVVVVVVVVVVVVVVVVWqqWpVVVZVVVVVVa1qVVVVVVVVVVVVVVVVVaq/VlVVVVVVVVVV' +
+    'qapVVVVVVVVVVVVVVVVVqqpWVVVVVVVVVVWVqlVVVVVVVVVVVVVVVVWqquppVVVVVVVVVVWpVVVVVVVVVVVVVVVVVaqqqmpV' +
+    'VVVVVVVVVbVVVVVVVVVVVVVVVVVVqqqqalVVVVVVVVVVtVVVVVVVVVVVVVVVVVWqqqpqVVVVVVVVVVW1VVVVVVVVVVVVVVVV' +
+    'VaqqalVVVVVVVVVV1atVVVVVVVVVVVVVVVVVqqpaVVVVVVVVVVXVVlVVVVVVVVVVVVVVVVWqqlpV1VtVVVVVVVVWVVVVVVVV' +
+    'VVVVVVVVVaqqWlXVWlVVVVVVVZVVVVVVVVVVVVVVVVVVqqpWVZVqVVVVVVVVpVVVVVVVVVVVVVVVVVWqqlalVmVVVVVVVVWp' +
+    'VVVVVVVVVVVVVVVVVaqqVq1aVVVVVVVVVZVVVVVVVVVVVVVVVVVVqqparVpVVVVVVVVVVVVVVVVVVVVVVVVVVVWqqlpVWlVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVaqqalVZVVVVVVVVWlVVVVVVVVVVVVVVVVVVqqpqVVVVVVVVVdWa/1VVVVVVVVVVVVVVVVWq' +
+    'qqpVVVVVVVVV1ZaqVVVVVVVVVVVVVVVVVaqqqlVVVVVVVVWVVqpVVVVVVVVVVVVVVVVVqqqqVVVVVVVVVZVVqlVVVVVVVVVV' +
+    'VVVVVVWqqqpVdVVVVVVVVVWpVVVVVVVVVVVVVVVVVaqqqqqVVlVVVVVVValVVVVVVVVVVVVVVVVVqqqqqlZVVVVVVVVVqVVV' +
+    'VVVVVVVVVVVVVVWqqqqqVlVVVVVVVVWlVVVVVVVVVVVVVVVVVaqqqqpWVVVVVVVVVa1VVVVVVVVVVVVVVVVVqqqaqlZWVVVV' +
+    'VVVVpVVVVVVVVVVVVVVVVVWqqlpV1lpVVVVVVVWlVVVVVVVVVVVVVVVVVaqqVlWVWlVVVVVVVZVVVVVVVVVVVVVVVVVVqqpV' +
+    'VVVaVVVVVVVVpVVVVVVVVVVVVVVVVVWqqlVVVVVVVVVVVVWtVVVVVVVVVVVVVVVVVaqqtVZVVVVVVVVVX5VVVVVVVVVVVVVV' +
+    'VVVVqqqqWlVVVVVVVVVqVVVVVVVVVVVVVVVVVVWqqqpqVVVVVVVVVWVVVVVVVVVVVVVVVVVVVaqqqqpVVVVVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVqqqqWlVVVVVVVVVVVVVVVVVVVVVVVVVVVVWqqqpZVVVVVVVVVVVVVVVVVVVVVVVVVVVVVaqqqmpVVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVqqqqWlVVVVVVVVVVVVVVVVVVVVVVVVVVVVWqqqpWVVVVVVVVVVVVVVVVVVVVVVVVVVVVVaqqqlZV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVVVVqqqqVdVXVVVVVVVV1VVVVVVVVVVVVVVVVVWqqqpWVVpVVVVVVX29VVVVVVVVVVVVVVVV' +
+    'Vaqqql5VWVVVVVVVaatVVVVVVVVVVVVVVVVVqqqqWlVVVVVVVVWrqlVVVVVVVVVVVVVVVVVqqapqVVVVVVVV1ZaqVVVVVVVV' +
+    'VVVVVVVVVaqqqmpVVVVVVfVVlapVVVVVVVVVVVVVVVVVqqqqVlVVVVVV9VZVqlVVVVVVVVVVVVVVVVWqqqpWVVVVVVWVVVWq' +
+    'VVVVVVVVVVVVVVVVVaqqqlZ1VVVVVVVVVatVVVVVVVVVVVVVVVVVqqqqVqVVVVVVVVVVqlVVVVVVVVVVVVVVVVWqqqpalVVV' +
+    'VVVVVa2pVVVVVVVVVVVVVVVVVaqqlVZVVVVVVVXVr6pVVVVVVVVVVVVVVVVVqqqqVlVVVVVVVZWqqlVVVVVVVVVVVVVVVVWq' +
+    'qmpVVVVVVVVVbZWmVVVVVVVVVVVVVVVVVaqqVlVVVVVVVVVZlapVVVVVVVVVVVVVVVVVqqpVVVVVVVVVVVVVqlVVVVVVVVVV' +
+    'VVVVVVWqqlVVVVVVVVVVVVWqVVVVVVVVVVVVVVVVVaWqWlVVVVVVVVVVVapVVVVVVVVVVVVVVVVVlapqVVVVVVVVVVVVqVVV' +
+    'VVVVVVVVVVVVVVWVqqpVVVVVVVVVX1WrVVVVVVVVVVVVVVVVVVWpqlVVVVVVVVVr1apVVVVVaVVVVVVVVVVV1aWqVVVVVVVV' +
+    '1WpWqlVVVZVqVVVVVVVVVVVVpqpVVVVVVVWVqlapVVVVlWpVVVVVVVVVVVWvqlZVVVVVVZWqVqlVVVVVWlVVVVVVVVVV1Z9a' +
+    'VVVVVVVVVar6qlVVVVVVVVVVVVVVVVX1WlZVVVVVVVVVqaqqVVVVVVVVVVVVVVVVVbZWVVVVVVVVVVWlqqpVVVVVVVVVVVVV' +
+    'VVVVqlVVVVVVVVVVVbWqqlVVVVVVVVVVVVVVVVVWVVVVVVVVVVVVtaqqVVVVVVVVVVVVVVVVVVZVVVVVVVVVVVW1qqpVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVa2qqlVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVq6qqVVVVVVVVVVVVVVVVVVVVVVVVVVVV/dWr' +
+    'qqpVVVVVVVVVVVVVVVVVVVVVVVVVVVWtVuqqqlVVVVVVVVVVVVVVVVVWVVVVVVVVVaWq6qqqVVVVVVVVVVVVVVVVVVZVVVVV' +
+    'VVVfpaq1qqpVVVVVVVVVVVVVVVVVWlVVVVVV1Vql6r6qqlVVVVVVVVVVVVVVVVVqVVVVVVVVVqXqqqqqVVVVVVVVVVVVVVVV' +
+    'VWlVVVVVVVVV1aqqqqpVVVVVVVVVVVVVVVVVVVVVVVVVVVXVr6qqqlVVVVVVVVVVVVVVVVVVVVVVVVVVVZWrqqqqVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVv6qqqqpVVVVVVVVVVVVVVVVVVVVVVVVVVb+qqqqqqlVVVVVVVVVVVVVVVVVVVVVVVVXVq6qqqqqq' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVZWqqqqqqqpVVVVVVVWlVlVVVVVVVVVVVVVVlaqqqqqqqlVVVVVVVaVWVVVVVVVVVVVVVVW9' +
+    'qqqqqqqqVVVVVVVVpVZVVVVVVVVVVVVV9WqqqqqqqqpVVVVVVVWlVVVVVVVVVVVVVVW1aqmqqqqqqlVVVVVVVVZVVVVVVVVV' +
+    'VVVVVa2qqqqqqqqqVVVVVVVVVlVVVVVVVVVVVVVVqaqWqqqqqqpVVVVVVVVVVVVVVVVVVVVVVVVVqlWqqqqqqlVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVWp1aqqqqqqVVVVVVVVVVVVVVVVVVVVVVVVVaW/qqqqqqpVVVVVVVVVVVVVVVVVVVVVVVVVpaqqqqqqqlVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVWlqqqqqqqqVVVVVVVVVVVVVVVVVVVVVVVVVaWqqqqqqqpVVVVVVVVVVVVVVVVVVVVVdVVVraqq' +
+    'qqqqqlVVVVVVVVVVVVVVVVVVVVWpVVWrqqqqqqqqVVVVVVVVVVVVVVVVVVVVVala1aqqqqqqqqpVVVVVVVVVVVVVVVVVVVVX' +
+    'qVr7qqqqqqqqqlVVVVVVVVVVVVVVVVVVVVWlVamqqqqqqqqqVVVVVVVVVVVVVVVVVVZVVZVVqqqqqqqqqqpVVVVVVVVVVVVV' +
+    'VVVVVVVVVZWqqqqqqqqqqlVVVVVVVVVVVVVVVVVVVW1VlaqqqqqqqqqqVVVVVVVVVVVVVVVVVVVVlVX1qqqqqqqqqqpVVVVV' +
+    'VVVVVVVVVVVVVVWVVrWqqqqqqqqqqlVVVVVVVVVVVVVVVVVVVVVVr6qqqqqqqqqaVVVVVVVVVVVVVVVVVVZVW1Wqqqqqqqqq' +
+    'qupVVVVVVVVVVVVVVVVVVtVrlaqqqqqqqqqqqlVVVVVVVVVVVVVVVVVa9VqVqqqqqqqqqqqqVVVVVVVVVVVVVVVVVVqlWpWq' +
+    'qqqqqqqqqqpVVVVVVVVVVVVVVVVVaq1alaqqqqqqqqqqqlVVVVVVVVVVVVVVVVWqqmrVqqqqqqqqqqqqVVVVVVVVVVVVVVVV' +
+    'Vaqqar6qqqqqqqqqqqpVVVVVVVVVVVVVVVVVqqqqqqqqqqqqqqqqqlVVVVVVVVVVVVVVVVWqqqqqqqqqqqqqqqqqVVVVVVVV' +
+    'VVVVVVVVVauqqqqqqqqqqqqqqqpVVVVVVVVVVVVVVVVVqmqpqqqqqqqqqqqqqlVVVVVVVVVVVVVVVVWqaqqqqqqqqqqqqqqq' +
+    'VVVVVVVVVVVVVVVVVapqqqqqqqqqqqqqqqpVVVVVVVVVVVVVVVVVqqqqqqqqqqqqqqqqqlVVVVVVVVVVVVVVVVWqqqqqqqqq' +
+    'qqqqqqqqVVVVVVVVVVVVVVVVVaqqqqqqqqqqqqqqqqpVVVVVVVVVVVVVVVVVqqqqqqqqqqqqqqqqqlVVVVVVVVVVVVVVVVWq' +
+    'qqqqqqqqqqqqqqqqVVVVVVVVVVVVVVVVVa2qqqqqqqqqqqqqqqtVVVVVVVVVVVVVVVVVraqqqqqqqqqqqqpVqlVVVVVVVVVV' +
+    'VVVVVVWtqqqqqqqqqqqqqlWtVVVVVVVVVVVVVVVVVa6qqqqqqqqqqqqmVqlVVVVVVVVVVVVVVVVVqqqqqqqqqqqqaqVWVVVV' +
+    'VVVVVVVVVVVVVVWqqqqqqqqqqqpatbpVVVVVVVVVVVVVVVVVVaqqqqqqqqqqqlaVqlpVVVVVVVVVVVVVVVVVqqqqqqqqqqqq' +
+    'VpWqWlVVVVVVVVVVVVVVVVWqqqqqqqqqqqpVlapaVVVVVVVVVVVVVVVVVaqqqqqqqqqqqlVVqVVVVVVVVVVVVVVVVVVVqqqq' +
+    'qqqqqqqqVlVVVVVVVVVVVVVVVVVVVVWqqqqqqqqqqqpWVVVVVVVVVVVVVVVVVVVVVaqqqqqqqqqqqlpVVVVVVVVVVVVVVVVV' +
+    'VVVVqqqqqqqaq6qqalVVVVVVVVVVVVVVlVpVVVWqqqqqqlaqqmplVVtVVVVVVVVVVVWVVVVVVaqqqqqqlqqqWlVVWVVVVVVV' +
+    'VVVVVZVVVVVVqqqqqqqaqqpWVVVVVVVVVVVVVVVValVVVVWqqqqqqqqqqlVVVdVWVVVVVVVVVVVVVVVVVaqqqqqqqqpVVVVV' +
+    'VVZVVVVVVVVVVVVVVVVVqqqqqqqqqlVVVVVVVVVVVVVVVVVVVVVVVVWqqqqqqqpqVVVVVVVVVVVVVVVVVVVVVVVVVaqqqqqq' +
+    'qmpVVVVVVVVVVVVVVVVVVVVVVVVVqqqqqqqqalVVVVVVVVVVVVVVVVVVVVVVVVWqqqqqqqpaVWtVVVVVVVVVVVVVVVVVVVVV' +
+    'VbqqqqqqqlrValVVVVVVVVVVVVVVVVVVVVVVqqqqqqqqVtWqVVVVVVVVVVVVVVVVVVVVVVWqqmqrqqpWlWpVVVVVVVVVVVVV' +
+    'VVVVVVVVVaqq6qqqqlaVVlVVVVVVVVVVVVVVVVVVVVVVqqqqqqqqVVVVVVVVVVVVVVVVVVVVVVVVVVWqqqqqlqpVVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVaqqqlqValVVVVVVVVVVVVVVVVVVVVVVVVVVqqaqVlVaVVVVVVVVVVVVVVVVVVVVVVVVVVVq1apWVVVV' +
+    'vVVVVVVVVVVVVVVVVVVVVVVVVVqVqlZVVVVpVVVVVVVVVVVVVVVVVVVqVVVVWvWq/lVVVVVVVVVVVVVVVVVVVVVVVWtVVVVa' +
+    'r6qqVlVVVVVVVVVVVVVVVVVVVVVVVVVVVVqXaqVaVVVVVVVVVVVVVVVVVVVVVVVVVVVVVlVVVVVVVVVVVVVVVVVVVVVVVVVV' +
+    'VVVVVVVWVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVpVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVValXVW1VVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVWqVdVaVVVVVVVVVVVVVVVVVVVVVVVVVVVVVapWtVZVVVVVVVVVVVVVVVVVVVVVVVVVVVVVqlq1VlVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVWqWpVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVapWVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV' +
+    'VVVVVlVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVaVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVpVVVVVVVVVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVWlVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVWVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVflVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVWpVVVVVVVV' +
+    'VVVVVVVVVf1VVVVVVVVVVVVVValVVVVVVVVVVVVVW1VfqVVVVVVVVVVVVVVVVVVVVVVVVVVVVdVa1WqlVVVVVVVVVVVVVVVV' +
+    'VVVVVVVVVVVVVVmVWqVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVZVWpVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVWlVVVVVVVV' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVValVVVVVVVVVVVVVVVVVVVVVVVWVVVVVVVVVq1VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVWr' +
+    'VVVVVVVVVVVVVVVVVVVVVVVVVVXVb1VV1WpVVVVVVVVVVVVVVVVVVVVVVVVVVb2q1Vu1qlVVVVVVVVVVVVVVVVVVVVVVVVVV' +
+    'qaq1aquqVVVVVVVVVVVVVVVVVVVVVVVVVVWqqrmqq6o='
+  );
+
+  var _cache = {};
+
+  /**
+   * Builds (and caches) a `424×256` 2-bit Amiga index bitmap combining the `52px`
+   * AI-outpainted left/right wings with the verbatim `320×256` original center.
+   * @param {Uint8Array} center320 - Original 1994 `320×256` Amiga index bitmap.
+   * @param {'part04'|'part11b'} key - Wing dataset key.
+   * @returns {Uint8Array} `424×256` Amiga palette-index array.
+   */
+  function getWideBg424(center320, key) {
+    if (_cache[key]) return _cache[key];
+    var packed = decodeBase64(key === 'part11b' ? PART11B_WINGS_B64 : PART04_WINGS_B64);
+    var out = new Uint8Array(WIDE_W * SRC_H);
+    var pi = 0;
+    for (var y = 0; y < SRC_H; y++) {
+      var dstRow = y * WIDE_W;
+      // Left wing (52 pixels = 13 packed bytes)
+      for (var x = 0; x < WING_W; x += 4) {
+        var b = packed[pi++];
+        out[dstRow + x] = b & 3;
+        out[dstRow + x + 1] = (b >>> 2) & 3;
+        out[dstRow + x + 2] = (b >>> 4) & 3;
+        out[dstRow + x + 3] = (b >>> 6) & 3;
+      }
+      // Center 320 pixels: 100% verbatim original 1994 Amiga bitmap
+      var srcRow = y * SRC_W;
+      for (var x = 0; x < SRC_W; x++) {
+        out[dstRow + WING_W + x] = center320[srcRow + x];
+      }
+      // Right wing (52 pixels = 13 packed bytes)
+      var rBase = dstRow + WING_W + SRC_W;
+      for (var x = 0; x < WING_W; x += 4) {
+        var b = packed[pi++];
+        out[rBase + x] = b & 3;
+        out[rBase + x + 1] = (b >>> 2) & 3;
+        out[rBase + x + 2] = (b >>> 4) & 3;
+        out[rBase + x + 3] = (b >>> 6) & 3;
+      }
+    }
+    _cache[key] = out;
+    return out;
+  }
+    return { getWideBg424: getWideBg424 };
+  })();
+  var getWideBg424 = __mod1.getWideBg424;
+
+  /* ==========================================================================
+   * MODULE: web/js/assets.js
+   * ========================================================================== */
+  var __mod2 = (function () {
   /**
    * Nexus 7 — Dual-Mode Asset Loader (Dev Fetch & Single-File Embedded Gzip Pack)
    *
@@ -803,12 +1093,12 @@
   }
     return { ASSET_MANIFEST: ASSET_MANIFEST, gunzipBytesSync: gunzipBytesSync, unpackEmbeddedAssets: unpackEmbeddedAssets, loadAllAssets: loadAllAssets };
   })();
-  var ASSET_MANIFEST = __mod1.ASSET_MANIFEST, gunzipBytesSync = __mod1.gunzipBytesSync, unpackEmbeddedAssets = __mod1.unpackEmbeddedAssets, loadAllAssets = __mod1.loadAllAssets;
+  var ASSET_MANIFEST = __mod2.ASSET_MANIFEST, gunzipBytesSync = __mod2.gunzipBytesSync, unpackEmbeddedAssets = __mod2.unpackEmbeddedAssets, loadAllAssets = __mod2.loadAllAssets;
 
   /* ==========================================================================
    * MODULE: web/js/engine/mod_player.js
    * ========================================================================== */
-  var __mod2 = (function () {
+  var __mod3 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — 4-Channel Amiga Paula ProTracker MOD Replayer
@@ -1396,12 +1686,12 @@
   }
     return { PAL_VBL_HZ: PAL_VBL_HZ, ModPlayer: ModPlayer, buildModPlayerWorkletCode: buildModPlayerWorkletCode };
   })();
-  var PAL_VBL_HZ = __mod2.PAL_VBL_HZ, ModPlayer = __mod2.ModPlayer, buildModPlayerWorkletCode = __mod2.buildModPlayerWorkletCode;
+  var PAL_VBL_HZ = __mod3.PAL_VBL_HZ, ModPlayer = __mod3.ModPlayer, buildModPlayerWorkletCode = __mod3.buildModPlayerWorkletCode;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part01_intro.js
    * ========================================================================== */
-  var __mod3 = (function () {
+  var __mod4 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 01: Opening Credits & DLTA Vortex
@@ -1906,12 +2196,12 @@
     };
     return { PART01_SRC_W: PART01_SRC_W, PART01_SRC_H: PART01_SRC_H, Part01Intro: Part01Intro };
   })();
-  var PART01_SRC_W = __mod3.PART01_SRC_W, PART01_SRC_H = __mod3.PART01_SRC_H, Part01Intro = __mod3.Part01Intro;
+  var PART01_SRC_W = __mod4.PART01_SRC_W, PART01_SRC_H = __mod4.PART01_SRC_H, Part01Intro = __mod4.Part01Intro;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part02_voxel.js
    * ========================================================================== */
-  var __mod4 = (function () {
+  var __mod5 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 02: Glitch Collapse & Voxel Landscape + Andromeda Logo
@@ -2651,12 +2941,12 @@
     };
     return { SRC_W: SRC_W, ACTIVE_X0: ACTIVE_X0, ACTIVE_W: ACTIVE_W, SRC_H: SRC_H, WIDE_W: WIDE_W, Part02Voxel: Part02Voxel };
   })();
-  var SRC_W = __mod4.SRC_W, ACTIVE_X0 = __mod4.ACTIVE_X0, ACTIVE_W = __mod4.ACTIVE_W, SRC_H = __mod4.SRC_H, WIDE_W = __mod4.WIDE_W, Part02Voxel = __mod4.Part02Voxel;
+  var SRC_W = __mod5.SRC_W, ACTIVE_X0 = __mod5.ACTIVE_X0, ACTIVE_W = __mod5.ACTIVE_W, SRC_H = __mod5.SRC_H, WIDE_W = __mod5.WIDE_W, Part02Voxel = __mod5.Part02Voxel;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part03_title.js
    * ========================================================================== */
-  var __mod5 = (function () {
+  var __mod6 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 03: "NEXUS 7" Archmage Title Picture & Copper Shatter
@@ -2831,12 +3121,12 @@
     };
     return { Part03Title: Part03Title };
   })();
-  var Part03Title = __mod5.Part03Title;
+  var Part03Title = __mod6.Part03Title;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part04_sphere.js
    * ========================================================================== */
-  var __mod6 = (function () {
+  var __mod7 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 04: Golden-Ring Hollow 3D Sphere
@@ -2877,8 +3167,12 @@
    *        causes a 4-frame ghost flash right before Part 5 starts!
    */
 
+
   var SRC_W = 320;
   var SRC_H = 256;
+  var WIDE_LO_W = 424;
+  var WIDE_HIRES_W = 848;
+  var WIDE_PAD_LO = 52;
   var SPH_W = 208;
   var SPH_H = 200;
   var SPH_CX = 100;
@@ -2919,6 +3213,8 @@
       }
 
       this.canvas = new Uint32Array(SRC_W * SRC_H);
+      this.wideBgPixels = null;
+      this.wideCanvas = null;
       this.bgPal = new Uint32Array(4);
       this.axisRing = [[0, 0, 256], [0, 0, 256], [0, 0, 256], [0, 0, 256]];
       this.reset();
@@ -2938,6 +3234,12 @@
       this.yRaw = 0x0164;
       this.dispX = 0x02E4;
       this.dispY = 0x0164;
+      // Parallel 16:9 bounce state (keeps 4:3 bit-exact while bouncing across 0..423)
+      this.wideVx = 4;
+      this.wideX = 1 + WIDE_PAD_LO;
+      this.wideXD1 = this.wideX;
+      this.wideXD2 = this.wideX;
+      this.wideDispX = this.wideX;
       this.angX = 0x0200;
       this.angY = 0x00F1;
       this.angZ = 0x0190;
@@ -2966,6 +3268,7 @@
 
       // 2. Exact `0x00bc..0x00c0` Copper display snapshot
       this.dispX = this.xD2;
+      this.wideDispX = this.wideXD2;
       this.dispY = this.yRaw;
       var rdIdx = (this.axisWr + 1) & 3;
       this.axisX = this.axisRing[rdIdx][0];
@@ -2975,6 +3278,8 @@
       // 3. Exact `0x072e..0x073e` x_raw shift register (`$06e6 -> $06ea -> $06ec`)
       this.xD2 = this.xD1;
       this.xD1 = this.xRaw;
+      this.wideXD2 = this.wideXD1;
+      this.wideXD1 = this.wideX;
 
       // 4. Write next rotated axis into 4-buffer ring
       var nextAx = this._computeRotationAxis();
@@ -3010,6 +3315,15 @@
         this.vx = -this.vx;
       }
 
+      this.wideX += this.wideVx;
+      if (this.wideX <= 1) {
+        this.wideX = 1;
+        this.wideVx = 4;
+      } else if (this.wideX >= 220) {
+        this.wideX = 220;
+        this.wideVx = -4;
+      }
+
       this.vblTick = (this.vblTick + 1) & 0x7FFF;
     };
 
@@ -3043,6 +3357,71 @@
 
 
   Part04Sphere.prototype.render = function (outFb, width, height) {
+      // Native 16:9 widescreen (`848×256` HIRES / `424×256` LoRes):
+      // Full 424×256 nebula backdrop + golden hollow sphere bouncing off both 16:9 edges!
+      if (height === SRC_H && (width === WIDE_HIRES_W || width === WIDE_LO_W)) {
+        if (!this.wideBgPixels) {
+          this.wideBgPixels = getWideBg424(this.bgPixels, 'part04');
+          this.wideCanvas = new Uint32Array(WIDE_LO_W * SRC_H);
+        }
+        var wCanvas = this.wideCanvas;
+        var wBg = this.wideBgPixels;
+        var bgPal = this.bgPal;
+        for (var i = 0; i < WIDE_LO_W * SRC_H; i++) {
+          wCanvas[i] = bgPal[wBg[i]];
+        }
+
+        var leftX = this.wideDispX;
+        var topY = this.dispY - 100;
+        var ax = this.axisX;
+        var ay = this.axisY;
+        var az = this.axisZ;
+        var dzLut = this.dzLut;
+        var shadeArr = this.sphereShade;
+        var frontPal = this.frontPal;
+        var backCol = this.backRingCol;
+
+        var syStart = topY < 0 ? Math.min(SPH_H, -topY) : 0;
+        var syEnd = topY + SPH_H > SRC_H ? Math.max(0, SRC_H - topY) : SPH_H;
+
+        for (var sy = syStart; sy < syEnd; sy++) {
+          var dstRow = (topY + sy) * WIDE_LO_W;
+          var yTerm = (sy - SPH_CY) * ay;
+          var lutRow = sy * SPH_W;
+
+          for (var sx = 0; sx < SPH_W; sx++) {
+            var dz = dzLut[lutRow + sx];
+            if (dz < 0) continue;
+            var screenX = leftX + sx;
+            if (screenX < 0 || screenX >= WIDE_LO_W) continue;
+
+            var xyDot = (sx - SPH_CX) * ax + yTerm;
+            var zTerm = dz * az;
+            var hFront = (xyDot - zTerm) >> 8;
+            if (inRingBand(hFront)) {
+              var sh = shadeArr[lutRow + sx];
+              wCanvas[dstRow + screenX] = sh > 0 ? frontPal[sh] : backCol;
+            } else {
+              var hBack = (xyDot + zTerm) >> 8;
+              if (inRingBand(hBack)) {
+                wCanvas[dstRow + screenX] = backCol;
+              }
+            }
+          }
+        }
+
+        if (width === WIDE_LO_W) {
+          outFb.set(wCanvas);
+        } else {
+          for (var i = 0, d = 0; i < WIDE_LO_W * SRC_H; i++, d += 2) {
+            var px = wCanvas[i];
+            outFb[d] = px;
+            outFb[d + 1] = px;
+          }
+        }
+        return;
+      }
+
       var canvas = this.canvas;
       var bgPx = this.bgPixels;
       var bgPal = this.bgPal;
@@ -3103,12 +3482,12 @@
     };
     return { Part04Sphere: Part04Sphere };
   })();
-  var Part04Sphere = __mod6.Part04Sphere;
+  var Part04Sphere = __mod7.Part04Sphere;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part05_gouraud.js
    * ========================================================================== */
-  var __mod7 = (function () {
+  var __mod8 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 05: "GOURAUD PULSE" (Dual-Mesh 3D Gouraud + Negative Flash)
@@ -3145,9 +3524,13 @@
    *      center flash right at the `$0A:00` music handoff!
    */
 
+
   var SRC_W = 320;
   var HIRES_W = 640;
   var SRC_H = 256;
+  var WIDE_LO_W = 424;
+  var WIDE_HIRES_W = 848;
+  var WIDE_PAD_LO = 52;
   var SPR_W = 192;
   var SPR_H = 32;
 
@@ -3228,6 +3611,10 @@
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.bgCache = new Uint32Array(SRC_W * SRC_H);
       this.cachedBgT = -1;
+      this.wideBgPixels = null;
+      this.wideBgCache = null;
+      this.wideCanvas = null;
+      this.cachedWideBgT = -1;
       this.livePal = new Uint32Array(38);
 
       // Pre-allocated scratch buffers (zero GC per frame)
@@ -3247,6 +3634,7 @@
   Part05Gouraud.prototype.reset = function () {
       this.vblTick = 0;
       this.cachedBgT = -1;
+      this.cachedWideBgT = -1;
       this.ang0 = 0;
       this.ang1 = 0;
       this.lightX = 0;
@@ -3340,18 +3728,45 @@
 
 
   Part05Gouraud.prototype.render = function (outFb, width, height) {
-      var canvas = this.canvas;
       var pal = this.livePal;
       var curT = PULSE_CURVE[this.pulseIdx];
-      if (curT !== this.cachedBgT) {
-        var bgPx = this.bgPixels;
-        var bgCache = this.bgCache;
-        for (var i = 0; i < SRC_W * SRC_H; i++) {
-          bgCache[i] = pal[bgPx[i]];
+      var isWide = height === SRC_H && (width === WIDE_HIRES_W || width === WIDE_LO_W);
+
+      var dstCanvas;
+      var dstW;
+      var cxOff;
+      if (isWide) {
+        if (!this.wideBgPixels) {
+          this.wideBgPixels = getWideBg424(this.bgPixels, 'part04');
+          this.wideBgCache = new Uint32Array(WIDE_LO_W * SRC_H);
+          this.wideCanvas = new Uint32Array(WIDE_LO_W * SRC_H);
         }
-        this.cachedBgT = curT;
+        if (curT !== this.cachedWideBgT) {
+          var wBg = this.wideBgPixels;
+          var wCache = this.wideBgCache;
+          for (var i = 0; i < WIDE_LO_W * SRC_H; i++) {
+            wCache[i] = pal[wBg[i]];
+          }
+          this.cachedWideBgT = curT;
+        }
+        this.wideCanvas.set(this.wideBgCache);
+        dstCanvas = this.wideCanvas;
+        dstW = WIDE_LO_W;
+        cxOff = WIDE_PAD_LO;
+      } else {
+        if (curT !== this.cachedBgT) {
+          var bgPx = this.bgPixels;
+          var bgCache = this.bgCache;
+          for (var i = 0; i < SRC_W * SRC_H; i++) {
+            bgCache[i] = pal[bgPx[i]];
+          }
+          this.cachedBgT = curT;
+        }
+        this.canvas.set(this.bgCache);
+        dstCanvas = this.canvas;
+        dstW = SRC_W;
+        cxOff = 0;
       }
-      canvas.set(this.bgCache);
 
       var verts = this.useMesh2 ? this.m2Verts : this.m1Verts;
       var faces = this.useMesh2 ? this.m2Faces : this.m1Faces;
@@ -3363,7 +3778,7 @@
       var s0 = sinQ8(a0Idx), c0 = cosQ8(a0Idx);
       var s1 = sinQ8(a1Idx), c1 = cosQ8(a1Idx);
       var lx = this.lightX, ly = this.lightY;
-      var cx = this.objCx, cy = this.objCy;
+      var cx = this.objCx + cxOff, cy = this.objCy;
 
       var pSx = this.projSx, pSy = this.projSy, pZ = this.projZ, pSh = this.projShade;
 
@@ -3420,21 +3835,32 @@
         var f = visIdx[i] * 3;
         var i0 = faces[f], i1 = faces[f + 1], i2 = faces[f + 2];
         this._rasterizeTri(
+          dstCanvas, dstW,
           pSx[i0], pSy[i0], pSh[i0],
           pSx[i1], pSy[i1], pSh[i1],
           pSx[i2], pSy[i2], pSh[i2]
         );
       }
 
-      // Scale 320×256 -> output framebuffer (fast 1:1 memcpy when width === 320, height === 256)
-      if (width === SRC_W && height === SRC_H) {
-        outFb.set(canvas);
+      // Scale LoRes -> output framebuffer
+      if (isWide) {
+        if (width === WIDE_LO_W) {
+          outFb.set(dstCanvas);
+        } else {
+          for (var i = 0, d = 0; i < WIDE_LO_W * SRC_H; i++, d += 2) {
+            var px = dstCanvas[i];
+            outFb[d] = px;
+            outFb[d + 1] = px;
+          }
+        }
+      } else if (width === SRC_W && height === SRC_H) {
+        outFb.set(dstCanvas);
       } else if (width === HIRES_W && height === SRC_H) {
         for (var y = 0; y < SRC_H; y++) {
           var srcBase = y * SRC_W;
           var dstBase = y * HIRES_W;
           for (var sx = 0; sx < SRC_W; sx++) {
-            var c = canvas[srcBase + sx];
+            var c = dstCanvas[srcBase + sx];
             outFb[dstBase + sx * 2] = c;
             outFb[dstBase + sx * 2 + 1] = c;
           }
@@ -3447,13 +3873,13 @@
           var dstBase = dy * width;
           var sxFp = 0;
           for (var dx = 0; dx < width; dx++) {
-            outFb[dstBase + dx] = canvas[srcBase + (sxFp >>> 16)];
+            outFb[dstBase + dx] = dstCanvas[srcBase + (sxFp >>> 16)];
             sxFp = (sxFp + stepX) >>> 0;
           }
         }
       }
 
-      // Native HIRES "GOURAUD PULSE" sprite overlay (`0x0230..0x0282`, resting hx=468, y=214)
+      // Native HIRES "GOURAUD PULSE" sprite overlay (`0x0230..0x0282`, bottom-right corner)
       var v = this.vblTick % 1100;
       var dist = Math.abs(v - 0x226);
       if (dist < 0x1C2) {
@@ -3462,21 +3888,22 @@
           var d = dist - 0x17C;
           slideDx = (d * d) >> 4;
         }
-        var sprHx = 468 + slideDx;
-        if (sprHx < HIRES_W) {
+        var hiresSpan = isWide ? WIDE_HIRES_W : HIRES_W;
+        var sprHx = (isWide ? (WIDE_HIRES_W - 172) : 468) + slideDx;
+        if (sprHx < hiresSpan) {
           var sprY = 214;
           var sprPx = this.spritePixels;
           var dyStart = ((sprY * height) / SRC_H) | 0;
           var dyEnd = Math.min(height, (((sprY + SPR_H) * height + SRC_H - 1) / SRC_H) | 0);
-          var dxStart = Math.max(0, ((sprHx * width) / HIRES_W) | 0);
-          var dxEnd = Math.min(width, (((sprHx + SPR_W) * width + HIRES_W - 1) / HIRES_W) | 0);
+          var dxStart = Math.max(0, ((sprHx * width) / hiresSpan) | 0);
+          var dxEnd = Math.min(width, (((sprHx + SPR_W) * width + hiresSpan - 1) / hiresSpan) | 0);
           for (var dy = dyStart; dy < dyEnd; dy++) {
             var py = ((dy * SRC_H) / height) | 0;
             if (py < sprY || py >= sprY + SPR_H) continue;
             var sprRow = (py - sprY) * SPR_W;
             var dstBase = dy * width;
             for (var dx = dxStart; dx < dxEnd; dx++) {
-              var hx = ((dx * HIRES_W) / width) | 0;
+              var hx = ((dx * hiresSpan) / width) | 0;
               var rx = hx - sprHx;
               if (rx >= 0 && rx < SPR_W) {
                 var c = sprPx[sprRow + rx];
@@ -3489,7 +3916,7 @@
     };
 
 
-  Part05Gouraud.prototype._rasterizeTri = function (x0, y0, s0, x1, y1, s1, x2, y2, s2) {
+  Part05Gouraud.prototype._rasterizeTri = function (canvas, dstW, x0, y0, s0, x1, y1, s1, x2, y2, s2) {
       var t;
       if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; t = s0; s0 = s1; s1 = t; }
       if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; t = s1; s1 = s2; s2 = t; }
@@ -3510,6 +3937,7 @@
         for (var y = yS; y < yE; y++) {
           var dy = y - y0;
           this._drawSpan(
+            canvas, dstW,
             y,
             ((x0 << 16) + Math.imul(dxLong, dy)) | 0,
             ((s0 << 16) + Math.imul(dsLong, dy)) | 0,
@@ -3529,6 +3957,7 @@
           var dyL = y - y0;
           var dyS = y - y1;
           this._drawSpan(
+            canvas, dstW,
             y,
             ((x0 << 16) + Math.imul(dxLong, dyL)) | 0,
             ((s0 << 16) + Math.imul(dsLong, dyL)) | 0,
@@ -3540,7 +3969,7 @@
     };
 
 
-  Part05Gouraud.prototype._drawSpan = function (y, xa, sa, xb, sb) {
+  Part05Gouraud.prototype._drawSpan = function (canvas, dstW, y, xa, sa, xb, sb) {
       if (xa > xb) {
         var t = xa; xa = xb; xb = t;
         t = sa; sa = sb; sb = t;
@@ -3548,14 +3977,13 @@
       var x0Raw = xa >> 16;
       var x1Raw = xb >> 16;
       var spanW = x1Raw - x0Raw;
-      if (x1Raw <= 0 || x0Raw >= SRC_W || spanW <= 0) return;
+      if (x1Raw <= 0 || x0Raw >= dstW || spanW <= 0) return;
 
       var dsDx = divTrunc(sb - sa, spanW);
       var x0 = x0Raw > 0 ? x0Raw : 0;
-      var x1 = x1Raw < SRC_W ? x1Raw : SRC_W;
+      var x1 = x1Raw < dstW ? x1Raw : dstW;
       var s = (sa + Math.imul(dsDx, x0 - x0Raw)) | 0;
-      var rowBase = y * SRC_W;
-      var canvas = this.canvas;
+      var rowBase = y * dstW;
       var pal = this.livePal;
 
       for (var x = x0; x < x1; x++) {
@@ -3566,12 +3994,12 @@
     };
     return { HIRES_W: HIRES_W, Part05Gouraud: Part05Gouraud };
   })();
-  var HIRES_W = __mod7.HIRES_W, Part05Gouraud = __mod7.Part05Gouraud;
+  var HIRES_W = __mod8.HIRES_W, Part05Gouraud = __mod8.Part05Gouraud;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part06_crack.js
    * ========================================================================== */
-  var __mod8 = (function () {
+  var __mod9 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 06: Jagged Crack Shutter + 18 Volumetric Light Beams
@@ -3606,6 +4034,7 @@
    *      flicker like an unstable plasma rift before fading the whole 32-color
    *      palette to pure `#FFFFFF` (`120a..12ea`)!
    */
+
 
   var SRC_W = 320;
   var SRC_H = 256;
@@ -3723,6 +4152,7 @@
       this.wideEnabled = false;
       this.wideEdgeBits = null;
       this.wideBeamMask = null;
+      this.wideBgPixels = null;
       this.prng = new Uint16Array(4);
       this.beams = [];
       for (var bi = 0; bi < 18; bi++) {
@@ -3990,63 +4420,47 @@
       var pal = this.livePal;
 
       // Native 16:9 widescreen (`848×256` HIRES / `424×256` LoRes):
-      // Keeps `part04_bg.bin` centered in 4:3 while casting all 18 volumetric rays and
-      // the final `#FFFFFF` whiteout seamlessly across the entire 16:9 screen into Part 7!
+      // Rips the entire 424×256 AI-outpainted nebula apart down the central jagged fissure
+      // while casting all 18 volumetric rays and the final `#FFFFFF` whiteout across 16:9!
       if (height === SRC_H && (width === WIDE_HIRES_W || width === WIDE_LO_W)) {
         this.wideEnabled = true;
+        if (!this.wideBgPixels) {
+          this.wideBgPixels = getWideBg424(this.bgPixels, 'part04');
+        }
+        var wBg = this.wideBgPixels;
         var wMask = this.wideBeamMask;
-        var wingBg = this.wingBgCol;
         var hires = width === WIDE_HIRES_W;
 
         for (var y = 0; y < SRC_H; y++) {
-          var cx = crackX[y];
-          var leftEdge = cx - sep;
-          var rightEdge = cx + sep;
-          var rowBase = y * SRC_W;
+          var wcx = crackX[y] + WIDE_PAD_LO;
+          var leftEdge = wcx - sep;
+          var rightEdge = wcx + sep;
           var wRowBase = y * WIDE_LO_W;
           var dstBase = y * width;
-          var leftEnd = leftEdge < 0 ? 0 : (leftEdge > SRC_W ? SRC_W : leftEdge);
-          var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > SRC_W ? SRC_W : rightEdge + 1);
+          var leftEnd = leftEdge < 0 ? 0 : (leftEdge > WIDE_LO_W ? WIDE_LO_W : leftEdge);
+          var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > WIDE_LO_W ? WIDE_LO_W : rightEdge + 1);
 
-          // Left wing (`wx = 0..51`)
-          for (var wx = 0; wx < WIDE_PAD_LO; wx++) {
+          for (var wx = 0; wx < leftEnd; wx++) {
             var bm = wMask ? wMask[wRowBase + wx] : 0;
-            var c = bm === 0 ? wingBg : pal[((bm >>> 1) << 3) + (bm & 1) * 3];
-            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
-            else outFb[dstBase + wx] = c;
-          }
-          // Center 320px (`wx = 52..371`, bit-exact 4:3)
-          for (var x = 0; x < leftEnd; x++) {
-            var bm = beamMask[rowBase + x];
-            var sx = x + sep;
-            var bg = sx < SRC_W ? bgPx[rowBase + sx] : 2;
+            var sx = wx + sep;
+            var bg = sx < WIDE_LO_W ? wBg[wRowBase + sx] : 2;
             var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
             var c = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
-            var wx = WIDE_PAD_LO + x;
             if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
             else outFb[dstBase + wx] = c;
           }
-          for (var x = leftEnd; x < midEnd; x++) {
-            var bm = beamMask[rowBase + x];
+          for (var wx = leftEnd; wx < midEnd; wx++) {
+            var bm = wMask ? wMask[wRowBase + wx] : 0;
             var c = pal[((bm >>> 1) << 3) + 6 + (bm & 1)];
-            var wx = WIDE_PAD_LO + x;
             if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
             else outFb[dstBase + wx] = c;
           }
-          for (var x = midEnd; x < SRC_W; x++) {
-            var bm = beamMask[rowBase + x];
-            var sx = x - sep;
-            var bg = sx >= 0 ? bgPx[rowBase + sx] : 2;
+          for (var wx = midEnd; wx < WIDE_LO_W; wx++) {
+            var bm = wMask ? wMask[wRowBase + wx] : 0;
+            var sx = wx - sep;
+            var bg = sx >= 0 ? wBg[wRowBase + sx] : 2;
             var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
             var c = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
-            var wx = WIDE_PAD_LO + x;
-            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
-            else outFb[dstBase + wx] = c;
-          }
-          // Right wing (`wx = 372..423`)
-          for (var wx = WIDE_PAD_LO + SRC_W; wx < WIDE_LO_W; wx++) {
-            var bm = wMask ? wMask[wRowBase + wx] : 0;
-            var c = bm === 0 ? wingBg : pal[((bm >>> 1) << 3) + (bm & 1) * 3];
             if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
             else outFb[dstBase + wx] = c;
           }
@@ -4112,12 +4526,12 @@
     };
     return { Part06Crack: Part06Crack };
   })();
-  var Part06Crack = __mod8.Part06Crack;
+  var Part06Crack = __mod9.Part06Crack;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part07_beams.js
    * ========================================================================== */
-  var __mod9 = (function () {
+  var __mod10 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 07: Volumetric Light-Beam Sphere
@@ -4150,6 +4564,7 @@
    *      blooms toward blinding white — a silky camera lens flare with zero
    *      extra overdraw!
    */
+
 
   var SRC_W = 320;
   var SRC_H = 256;
@@ -4200,8 +4615,10 @@
       this.portalMask = new Uint8Array(SRC_W * SRC_H);
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.livePal64 = new Uint32Array(64);
-      this.wingPal4 = new Uint32Array(4); // Wing beam palette (bc=0 pure black -> #FFFFFF on glare; bc=1..3 beam glow)
+      this.wingPal4 = new Uint32Array(4); // Wing beam palette (kept for compatibility)
+      this.wideBgShifted = null;
       this.wideBeamDelta = null;
+      this.widePortalMask = null;
       this.wideCanvas = null;
       this.emittersRot = [];
       for (var ei = 0; ei < 6; ei++) {
@@ -4226,6 +4643,8 @@
       this.drawCx = INIT_CX;
       this.drawCy = INIT_CY;
       this.drawScale = INIT_SCALE;
+      this.wideSphCx = INIT_CX + WIDE_PAD_LO;
+      this.drawWideCx = INIT_CX + WIDE_PAD_LO;
       this.beamDelta.fill(0);
       this.portalMask.fill(0);
       this.canvas.fill(packAbgr(255, 255, 255));
@@ -4236,6 +4655,7 @@
 
   Part07Beams.prototype.stepVbl = function () {
       this.drawCx = this.sphCx;
+      this.drawWideCx = this.wideSphCx;
       this.drawCy = this.sphCy;
       this.drawScale = this.sphScale;
 
@@ -4258,7 +4678,9 @@
       this.sphScale = divTrunc(t * t * 0x37, 0xC4) + 0x50;
       this.beatCtr++;
 
-      this.sphCx = 160 + ((sinQ8((this.posXAng & 0xFFE) >>> 1) * 0x41) >> 8);
+      var sinX = sinQ8((this.posXAng & 0xFFE) >>> 1);
+      this.sphCx = 160 + ((sinX * 0x41) >> 8);
+      this.wideSphCx = 212 + ((sinX * 114) >> 8);
       this.sphCy = 128 + ((sinQ8((this.posYAng & 0xFFE) >>> 1) * 0x23) >> 8);
       this.posXAng = (this.posXAng + 0x10) & 0xFFFF;
       this.posYAng = (this.posYAng + 0x22) & 0xFFFF;
@@ -4624,10 +5046,16 @@
   Part07Beams.prototype._renderWide = function (outFb, width) {
       if (!this.wideBeamDelta) {
         this.wideBeamDelta = new Int8Array(SRC_H * WIDE_DSTRIDE);
+        this.widePortalMask = new Uint8Array(WIDE_LO_W * SRC_H);
         this.wideCanvas = new Uint32Array(WIDE_LO_W * SRC_H);
+        var wideBg = getWideBg424(this.bgPixels, 'part04');
+        this.wideBgShifted = new Uint8Array(WIDE_LO_W * SRC_H);
+        for (var i = 0; i < WIDE_LO_W * SRC_H; i++) {
+          this.wideBgShifted[i] = BG_REMAP[wideBg[i] & 3] << 4;
+        }
       }
       var wDelta = this.wideBeamDelta;
-      var cxB = this.drawCx;
+      var cxB = this.drawWideCx;
       var cyB = this.drawCy;
       var scB = this.drawScale;
       var sphR = (160 * scB) >> 8;
@@ -4666,18 +5094,18 @@
         var r1x = q1xW - bx1, r1y = q1yW - by1;
         var r1Len = Math.max(1.0, Math.sqrt(r1x * r1x + r1y * r1y));
 
-        var farDist = 560.0;
+        var farDist = 600.0;
         var fx0 = bx0 + (r0x / r0Len) * farDist;
         var fy0 = by0 + (r0y / r0Len) * farDist;
         var fx1 = bx1 + (r1x / r1Len) * farDist;
         var fy1 = by1 + (r1y / r1Len) * farDist;
 
-        this._fillBeamTriW(wDelta, WIDE_DSTRIDE, WIDE_LO_W, bx0 + WIDE_PAD_LO, by0, bx1 + WIDE_PAD_LO, by1, fx1 + WIDE_PAD_LO, fy1);
-        this._fillBeamTriW(wDelta, WIDE_DSTRIDE, WIDE_LO_W, bx0 + WIDE_PAD_LO, by0, fx1 + WIDE_PAD_LO, fy1, fx0 + WIDE_PAD_LO, fy0);
+        this._fillBeamTriW(wDelta, WIDE_DSTRIDE, WIDE_LO_W, bx0, by0, bx1, by1, fx1, fy1);
+        this._fillBeamTriW(wDelta, WIDE_DSTRIDE, WIDE_LO_W, bx0, by0, fx1, fy1, fx0, fy0);
       }
 
-      // 2. Front-facing glowing portal ellipses (always inside centered 320×256 sphere area)
-      var portalMask = this.portalMask;
+      // 2. Front-facing glowing portal ellipses across full 424×256 canvas
+      var portalMask = this.widePortalMask;
       for (var i = 0; i < 6; i++) {
         var e = this.emittersRot[i];
         if (e.z >= 0) continue;
@@ -4695,7 +5123,7 @@
 
         var bound = Math.ceil(rMaj) + 1;
         var ix0 = Math.max(0, Math.floor(px) - bound);
-        var ix1 = Math.min(SRC_W - 1, Math.ceil(px) + bound);
+        var ix1 = Math.min(WIDE_LO_W - 1, Math.ceil(px) + bound);
         var iy0 = Math.max(0, Math.floor(py) - bound);
         var iy1 = Math.min(SRC_H - 1, Math.ceil(py) + bound);
 
@@ -4742,65 +5170,36 @@
             if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) break; else x1--;
           }
           if (x0 <= x1) {
-            var rowBase = y * SRC_W;
+            var rowBase = y * WIDE_LO_W;
             portalMask.fill(1, rowBase + x0, rowBase + x1 + 1);
           }
         }
       }
 
-      // 3. Compose full 424×256 (or direct 848×256 HIRES) + clear `wDelta` & `portalMask` on the fly
-      var bgShifted = this.bgShifted;
+      // 3. Compose full 424×256 AI-outpainted nebula + sphere + beams + portals + full-screen glare
+      var wBgShifted = this.wideBgShifted;
       var pal64 = this.livePal64;
-      var wPal = this.wingPal4;
       var hires = width === WIDE_HIRES_W;
 
       for (var y = 0; y < SRC_H; y++) {
         var dy = y - cyB;
         var rem = sphR2 - dy * dy;
-        var rowBase = y * SRC_W;
+        var rowBase = y * WIDE_LO_W;
         var dRow = y * WIDE_DSTRIDE;
         var dstBase = y * width;
         var bc = 0;
 
-        // Left wing (`wx = 0..51`): pure black (blooming white on glare) + extended searchlight beams!
-        for (var wx = 0; wx < WIDE_PAD_LO; wx++) {
-          var d = wDelta[dRow + wx];
-          if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
-          var c = wPal[bc < 3 ? bc : 3];
-          if (hires) {
-            var o = dstBase + (wx << 1);
-            outFb[o] = c; outFb[o + 1] = c;
-          } else {
-            outFb[dstBase + wx] = c;
-          }
-        }
-
-        // Center 320px (`wx = 52..371`, `x = 0..319`): 100% bit-exact original Amiga composition!
         var half = rem >= 0 ? Math.floor(Math.sqrt(rem)) : -1;
-        var sx0 = rem >= 0 ? (cxB - half > 0 ? cxB - half : 0) : 320;
-        var sx1 = rem >= 0 ? (cxB + half < SRC_W - 1 ? cxB + half : SRC_W - 1) : -1;
-        for (var x = 0; x < SRC_W; x++) {
-          var wx = WIDE_PAD_LO + x;
+        var sx0 = rem >= 0 ? (cxB - half > 0 ? cxB - half : 0) : WIDE_LO_W;
+        var sx1 = rem >= 0 ? (cxB + half < WIDE_LO_W - 1 ? cxB + half : WIDE_LO_W - 1) : -1;
+        for (var wx = 0; wx < WIDE_LO_W; wx++) {
           var d = wDelta[dRow + wx];
           if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
-          var idx = rowBase + x;
+          var idx = rowBase + wx;
           var p = portalMask[idx];
           if (p !== 0) portalMask[idx] = 0;
-          var sphBit = (x >= sx0 && x <= sx1) ? 8 : 0;
-          var c = pal64[bgShifted[idx] | sphBit | ((bc < 3 ? bc : 3) << 1) | p];
-          if (hires) {
-            var o = dstBase + (wx << 1);
-            outFb[o] = c; outFb[o + 1] = c;
-          } else {
-            outFb[dstBase + wx] = c;
-          }
-        }
-
-        // Right wing (`wx = 372..423`): pure black (blooming white on glare) + extended searchlight beams!
-        for (var wx = WIDE_PAD_LO + SRC_W; wx < WIDE_LO_W; wx++) {
-          var d = wDelta[dRow + wx];
-          if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
-          var c = wPal[bc < 3 ? bc : 3];
+          var sphBit = (wx >= sx0 && wx <= sx1) ? 8 : 0;
+          var c = pal64[wBgShifted[idx] | sphBit | ((bc < 3 ? bc : 3) << 1) | p];
           if (hires) {
             var o = dstBase + (wx << 1);
             outFb[o] = c; outFb[o + 1] = c;
@@ -4813,12 +5212,12 @@
     };
     return { Part07Beams: Part07Beams };
   })();
-  var Part07Beams = __mod9.Part07Beams;
+  var Part07Beams = __mod10.Part07Beams;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part08_void.js
    * ========================================================================== */
-  var __mod10 = (function () {
+  var __mod11 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 08: "SHADE CLUSTER" + "USE YOUR PERCEPTION"
@@ -5396,12 +5795,12 @@
     };
     return { Part08Void: Part08Void };
   })();
-  var Part08Void = __mod10.Part08Void;
+  var Part08Void = __mod11.Part08Void;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part09_warper.js
    * ========================================================================== */
-  var __mod11 = (function () {
+  var __mod12 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 09: "MOTION BLUR" — 16-Frame Motion-Blurred Bicubic Warper
@@ -6011,12 +6410,12 @@
   }
     return { GRID_W: GRID_W, GRID_H: GRID_H, Part09Warper: Part09Warper };
   })();
-  var GRID_W = __mod11.GRID_W, GRID_H = __mod11.GRID_H, Part09Warper = __mod11.Part09Warper;
+  var GRID_W = __mod12.GRID_W, GRID_H = __mod12.GRID_H, Part09Warper = __mod12.Part09Warper;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part10_flash.js
    * ========================================================================== */
-  var __mod12 = (function () {
+  var __mod13 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 10: 3-Beat Synchronized Title Card Reveal
@@ -6148,12 +6547,12 @@
     };
     return { Part10Flash: Part10Flash };
   })();
-  var Part10Flash = __mod12.Part10Flash;
+  var Part10Flash = __mod13.Part10Flash;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part11_morph.js
    * ========================================================================== */
-  var __mod13 = (function () {
+  var __mod14 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 11: "NATURAL MOTION" (Hopping 3D Lamp) & Celtic Swirl Sphere
@@ -6203,8 +6602,11 @@
    *          than standard PAL `$2c`!
    */
 
+
   var SRC_W = 320;
   var SRC_H = 256;
+  var WIDE_LO_W = 424;
+  var WIDE_HIRES_W = 848;
   var MAX_ROOM_VERTS = 256;
   var MAX_ROOM_QUADS = 256;
   var MAX_NODES_WORDS = 256; // 512 bytes covers all lamp nodes + 40 verts
@@ -6421,6 +6823,13 @@
       this.bgLive = new Uint32Array(4);
       this.bg11bCache = new Uint32Array(SRC_W * SRC_H);
       this.cachedColorT = -1;
+      this.wideBg11b = null;
+      this.wideBg11bCache = null;
+      this.wideCanvas = null;
+      this.cachedWideColorT = -1;
+      this.lastSphereD5 = 0;
+      this.lastSphereCyOff = -33;
+      this.lastColorT = 0;
       this.sphIdxCache = new Uint16Array(208 * 208);
       this.cachedDispRoll = -1;
       this.cachedDispSu = 99999;
@@ -6469,6 +6878,10 @@
       this.dispSv = 0;
       this.dispEfc = 0x52AC;
       this.cachedColorT = -1;
+      this.cachedWideColorT = -1;
+      this.lastSphereD5 = 0;
+      this.lastSphereCyOff = -33;
+      this.lastColorT = 0;
       this.cachedDispRoll = -1;
       this.allScenesDone = false;
       this.sceneBlackVbls = 20; // ~0.4s black while 68EC020 renders Scene 1 Gouraud staircase
@@ -7243,6 +7656,9 @@
 
       // Stamp the cached 208×208 sphere disk at live 50 Hz Copper `(cxOff, cyOff)`
       var cyOff = cyOffRaw - 1;
+      this.lastSphereD5 = d5;
+      this.lastSphereCyOff = cyOff;
+      this.lastColorT = colorT;
       var syStart = cyOff < 0 ? -cyOff : 0;
       var syEnd = cyOff + 208 > SRC_H ? SRC_H - cyOff : 208;
       for (var sy = syStart; sy < syEnd; sy++) {
@@ -7292,6 +7708,68 @@
         return;
       }
 
+      // Native 16:9 widescreen (`848×256` HIRES / `424×256` LoRes) for Part 11B Celtic Swirl Sphere:
+      // Full 424×256 AI-outpainted burgundy spiral nebula + sphere bouncing cleanly off both 16:9 edges!
+      if (height === SRC_H && (width === WIDE_HIRES_W || width === WIDE_LO_W)) {
+        if (!this.wideBg11b) {
+          this.wideBg11b = getWideBg424(this.bg11b, 'part11b');
+          this.wideBg11bCache = new Uint32Array(WIDE_LO_W * SRC_H);
+          this.wideCanvas = new Uint32Array(WIDE_LO_W * SRC_H);
+        }
+        if (this.lastColorT !== this.cachedWideColorT) {
+          var bgLive = this.bgLive;
+          var wCache = this.wideBg11bCache;
+          var wBg = this.wideBg11b;
+          for (var sy = 0; sy < SRC_H; sy++) {
+            var srcY = sy + 1 < SRC_H ? sy + 1 : SRC_H - 1;
+            var dstBase = sy * WIDE_LO_W;
+            var srcBase = srcY * WIDE_LO_W;
+            for (var sx = 0; sx < WIDE_LO_W; sx++) {
+              wCache[dstBase + sx] = bgLive[wBg[srcBase + sx] & 3];
+            }
+          }
+          this.cachedWideColorT = this.lastColorT;
+        }
+        var wCanvas = this.wideCanvas;
+        wCanvas.set(this.wideBg11bCache);
+
+        // Exact 16:9 ping-pong bounce (`cxOffW = -32 .. +248`, hitting x=0 and x=424 at 2 px/VBL!)
+        var xmW = (this.lastSphereD5 % 280) - 140;
+        var cxOffW = Math.abs(xmW) * 2 - 32;
+        var cyOff = this.lastSphereCyOff;
+        var syStart = cyOff < 0 ? -cyOff : 0;
+        var syEnd = cyOff + 208 > SRC_H ? SRC_H - cyOff : 208;
+        var sphMinX = this.sphMinX;
+        var sphMaxX = this.sphMaxX;
+        var sphIdxCache = this.sphIdxCache;
+        var banks = this.banks;
+        for (var sy = syStart; sy < syEnd; sy++) {
+          var x0 = sphMinX[sy];
+          var x1 = sphMaxX[sy];
+          if (x0 > x1) continue;
+          if (x0 + cxOffW < 0) x0 = -cxOffW;
+          if (x1 + cxOffW >= WIDE_LO_W) x1 = WIDE_LO_W - 1 - cxOffW;
+          if (x0 > x1) continue;
+          var dstBase = (sy + cyOff) * WIDE_LO_W + cxOffW;
+          var cRow = sy * 208;
+          for (var sx = x0; sx <= x1; sx++) {
+            var idx = sphIdxCache[cRow + sx];
+            if (idx !== 0) wCanvas[dstBase + sx] = banks[idx];
+          }
+        }
+
+        if (width === WIDE_LO_W) {
+          outFb.set(wCanvas);
+        } else {
+          for (var i = 0, d = 0; i < WIDE_LO_W * SRC_H; i++, d += 2) {
+            var px = wCanvas[i];
+            outFb[d] = px;
+            outFb[d + 1] = px;
+          }
+        }
+        return;
+      }
+
       if (width === SRC_W && height === SRC_H) {
         outFb.set(canvas);
         return;
@@ -7320,12 +7798,12 @@
     };
     return { Part11Morph: Part11Morph };
   })();
-  var Part11Morph = __mod13.Part11Morph;
+  var Part11Morph = __mod14.Part11Morph;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part12_plasma.js
    * ========================================================================== */
-  var __mod14 = (function () {
+  var __mod15 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 12: "PLASMA ZOOM" (128×86 Midpoint-Displacement RGB12 Fractal)
@@ -8028,12 +8506,12 @@
     };
     return { Part12Plasma: Part12Plasma };
   })();
-  var Part12Plasma = __mod14.Part12Plasma;
+  var Part12Plasma = __mod15.Part12Plasma;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part13_scroller.js
    * ========================================================================== */
-  var __mod15 = (function () {
+  var __mod16 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 13: The Legendary Raytraced 3D Extruded Scroller
@@ -8090,7 +8568,8 @@
   var MAX_GLYPHS = 30;
   var MAX_CONTOURS = 4;
   var MAX_PTS = 24;
-  var MAX_SLOTS = 16;
+  var MAX_SLOTS = 32;
+  var WIDE_SPAWN_BACK = 16; // Back-steps spawn by 16 VBLs in 16:9 (`minSpawnX = 404 > 387` right edge!)
   var BLACK_ABGR = packAbgr(0, 0, 0);
 
   function sByte(byteOff) {
@@ -8254,6 +8733,7 @@
       this.syScratch = new Int32Array(MAX_PTS);
       this.dirty = true;
       this.wideDirty = true;
+      this.wideEnabled = false;
 
       // Lazy 16:9 widescreen (`424 × 112`) mask, extruded buffer & precomputed ribbon UV map
       this.wideMask = null;
@@ -8472,8 +8952,22 @@
             var gi = charToGlyph(ch);
             if (gi >= 0) {
               var g = this.glyphs[gi];
+              var contours = cloneContours(g.contours, g.numContours);
+              if (this.wideEnabled) {
+                var bx = this.velX * WIDE_SPAWN_BACK;
+                var by = this.velY * WIDE_SPAWN_BACK;
+                var bz = this.velZ * WIDE_SPAWN_BACK;
+                for (var ci = 0; ci < g.numContours; ci++) {
+                  var c = contours[ci];
+                  for (var pi = 0; pi < c.count; pi++) {
+                    c.x[pi] -= bx;
+                    c.y[pi] -= by;
+                    c.z[pi] -= bz;
+                  }
+                }
+              }
               this.slots[nextSlot] = {
-                contours: cloneContours(g.contours, g.numContours),
+                contours: contours,
                 numContours: g.numContours,
                 timer: g.widthVbls,
               };
@@ -8488,7 +8982,7 @@
           this.tail = (this.tail + 1) & (MAX_SLOTS - 1);
         }
 
-        if (slot.timer === -65) {
+        if (slot.timer === (this.wideEnabled ? -85 : -65)) {
           this.head = (this.head + 1) & (MAX_SLOTS - 1);
         }
 
@@ -8737,12 +9231,12 @@
     };
     return { Part13Scroller: Part13Scroller };
   })();
-  var Part13Scroller = __mod15.Part13Scroller;
+  var Part13Scroller = __mod16.Part13Scroller;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part14_end.js
    * ========================================================================== */
-  var __mod16 = (function () {
+  var __mod17 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Part 14: Flying 3D Andromeda Triangle & End Screen
@@ -9814,12 +10308,12 @@
     };
     return { Part14End: Part14End };
   })();
-  var Part14End = __mod16.Part14End;
+  var Part14End = __mod17.Part14End;
 
   /* ==========================================================================
    * MODULE: web/js/engine/demo.js
    * ========================================================================== */
-  var __mod17 = (function () {
+  var __mod18 = (function () {
   /**
    * ============================================================================
    * Nexus 7 — Master Demo Engine (`DemoEngine`)
@@ -10133,6 +10627,14 @@
         this.part3.render(outFb, width, height);
         return;
       }
+      if (this.prevStage === ActiveStage.PART4_SPHERE) {
+        this.part4.render(outFb, width, height);
+        return;
+      }
+      if (this.prevStage === ActiveStage.PART5_GOURAUD) {
+        this.part5.render(outFb, width, height);
+        return;
+      }
       if (this.prevStage === ActiveStage.PART6_CRACK) {
         this.part6.render(outFb, width, height);
         return;
@@ -10147,6 +10649,10 @@
       }
       if (this.prevStage === ActiveStage.PART10_FLASH) {
         this.part10.render(outFb, width, height);
+        return;
+      }
+      if (this.prevStage === ActiveStage.PART11_MORPH && this.part11.isSpherePhase) {
+        this.part11.render(outFb, width, height);
         return;
       }
       if (this.prevStage === ActiveStage.PART12_PLASMA) {
@@ -10225,6 +10731,7 @@
       this.part6.wideEnabled = on;
       this.part9.wideEnabled = on;
       this.part12.wideEnabled = on;
+      this.part13.wideEnabled = on;
     };
 
 
@@ -10236,12 +10743,12 @@
     };
     return { ActiveStage: ActiveStage, STAGE_MENU: STAGE_MENU, DemoEngine: DemoEngine };
   })();
-  var ActiveStage = __mod17.ActiveStage, STAGE_MENU = __mod17.STAGE_MENU, DemoEngine = __mod17.DemoEngine;
+  var ActiveStage = __mod18.ActiveStage, STAGE_MENU = __mod18.STAGE_MENU, DemoEngine = __mod18.DemoEngine;
 
   /* ==========================================================================
    * MODULE: web/js/audio_driver.js
    * ========================================================================== */
-  var __mod18 = (function () {
+  var __mod19 = (function () {
   /**
    * Nexus 7 — Web Audio Driver (`WebAudioDriver`)
    *
@@ -10609,12 +11116,12 @@
     };
     return { WebAudioDriver: WebAudioDriver };
   })();
-  var WebAudioDriver = __mod18.WebAudioDriver;
+  var WebAudioDriver = __mod19.WebAudioDriver;
 
   /* ==========================================================================
    * MODULE: web/js/main.js
    * ========================================================================== */
-  var __mod19 = (function () {
+  var __mod20 = (function () {
   /**
    * Nexus 7 — Browser Entry Point, Canvas Renderer, & Minimal Presentation Shell
    *
@@ -11515,7 +12022,7 @@
   }
     return { bootNexus7Demo: bootNexus7Demo };
   })();
-  var bootNexus7Demo = __mod19.bootNexus7Demo;
+  var bootNexus7Demo = __mod20.bootNexus7Demo;
 
   // Expose clean programmatic API for host pages and headless verification
   __root.Nexus7Demo = Object.freeze({
