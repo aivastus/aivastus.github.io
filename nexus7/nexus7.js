@@ -10698,13 +10698,48 @@
       this.wideRowLastLo = null;
       this.wideRowLastHi = null;
       this.wideRibbonMap = null; // -1 = outside ribbon, else `srcY * 352 + srcX`
+      this.ribbonColMinNZ = null;
+      this.ribbonColMaxNZ = null;
 
       this.reset();
     }
 
 
+  Part13Scroller.prototype._ensureRibbonBounds = function () {
+      if (this.ribbonColMinNZ) return;
+      var minNZ = new Int16Array(FRAME_W);
+      var maxNZ = new Int16Array(FRAME_W);
+      var fr = this.framesRaw;
+      for (var x = 0; x < FRAME_W; x++) {
+        var mn = FRAME_H;
+        var mx = -1;
+        for (var y = 0; y < FRAME_H; y++) {
+          var allNonZero = true;
+          for (var f = 0; f < NUM_FRAMES; f++) {
+            var m = y * FRAME_W + x;
+            var packedB = fr[f * FRAME_H * 176 + (m >>> 1)];
+            var texV = (m & 1) === 0 ? (packedB >>> 4) : (packedB & 0x0F);
+            if (texV === 0) {
+              allNonZero = false;
+              break;
+            }
+          }
+          if (allNonZero) {
+            if (y < mn) mn = y;
+            if (y > mx) mx = y;
+          }
+        }
+        minNZ[x] = mn;
+        maxNZ[x] = mx;
+      }
+      this.ribbonColMinNZ = minNZ;
+      this.ribbonColMaxNZ = maxNZ;
+    };
+
+
   Part13Scroller.prototype._ensureWideBuffers = function (loW) {
       if (this.wideMask && this.wBufLoW === loW) return;
+      this._ensureRibbonBounds();
       var fxOff = (loW - FRAME_W) >> 1; // maps 4:3 active fx=16..335 cleanly into center of loW
       var extraR = Math.max(0, (loW - fxOff) - 335);
       var fyOff = Math.min(48, Math.max(8, Math.ceil(extraR * 0.12) + 4));
@@ -10720,40 +10755,51 @@
       this.wideRowLastLo = new Uint32Array(loW);
       this.wideRowLastHi = new Uint32Array(loW << 1);
 
-      // Precompute exact diagonal perspective continuation of the 352×96 chrome ribbon:
+      // Precompute exact diagonal perspective continuation of the 352×96 chrome ribbon.
+      // Clamp wing UVs to `[0, 1]` within per-column all-frame non-zero bounds so wings
+      // never emit `-1` / `0` black wall dropouts, keep left/right boundaries seam-free,
+      // and reflect right wings strictly within calm distant columns (`320..350`) instead
+      // of folding bright high-contrast center highlights back onto distant walls.
+      var minNZ = this.ribbonColMinNZ;
+      var maxNZ = this.ribbonColMaxNZ;
+      var L_LEN = 48;
+      var L_SPAN = L_LEN * 2;
+      var R_MIN = 320;
+      var R_MAX = 350;
+      var R_LEN = R_MAX - R_MIN;
+      var R_SPAN = R_LEN * 2;
       var map = new Int32Array(loW * frameH);
-      map.fill(-1);
       for (var wy = 0; wy < frameH; wy++) {
         var fy = wy - fyOff;
         var rowOff = wy * loW;
         for (var wx = 0; wx < loW; wx++) {
           var fx = wx - fxOff;
-          if (fx >= 0 && fx <= 335 && fy >= 0 && fy < FRAME_H) {
+          if (fx >= 16 && fx <= 335 && fy >= 0 && fy < FRAME_H) {
             map[rowOff + wx] = fy * FRAME_W + fx;
           } else {
             var topY = 35.0 - 0.1045 * fx;
             var botY = 97.6 - 0.160 * fx;
-            if (fy >= topY && fy <= botY) {
-              var v = (fy - topY) / (botY - topY);
-              var srcX;
-              if (fx > 335) {
-                var d = fx - 335;
-                var p = d % 228;
-                srcX = p < 114 ? (334 - p) : (220 + (p - 114));
-              } else if (fx < 0) {
-                var d = -fx;
-                var p = d % 228;
-                srcX = p < 114 ? (16 + p) : (130 - (p - 114));
-              } else {
-                srcX = fx < 16 ? (16 + (16 - fx)) : fx;
-              }
-              var sTop = 35.0 - 0.1045 * srcX;
-              var sBot = 97.6 - 0.160 * srcX;
-              var srcY = Math.round(sTop + v * (sBot - sTop));
-              if (srcY < 0) srcY = 0;
-              if (srcY >= FRAME_H) srcY = FRAME_H - 1;
-              map[rowOff + wx] = srcY * FRAME_W + srcX;
+            var v = (fy - topY) / (botY - topY);
+            if (v < 0) v = 0;
+            if (v > 1) v = 1;
+            var srcX;
+            if (fx >= 0 && fx <= R_MAX) {
+              srcX = fx;
+            } else if (fx > R_MAX) {
+              var d = fx - R_MAX;
+              var p = d % R_SPAN;
+              srcX = p <= R_LEN ? (R_MAX - p) : (R_MIN + (p - R_LEN));
+            } else {
+              var d = -fx;
+              var p = d % L_SPAN;
+              srcX = p <= L_LEN ? p : (L_SPAN - p);
             }
+            var mn = minNZ[srcX];
+            var mx = maxNZ[srcX];
+            var srcY = Math.round(mn + v * (mx - mn));
+            if (srcY < mn) srcY = mn;
+            if (srcY > mx) srcY = mx;
+            map[rowOff + wx] = srcY * FRAME_W + srcX;
           }
         }
       }
