@@ -11109,46 +11109,50 @@
       }
       colIds.set(newCols);
 
-      // 5. Blend 6 × 2 = 12 newly recycled columns across all 86 physical rows (`0x0514..0x05e8`).
-      var colors = this.colors;
-      for (var ti = 0; ti < 6; ti++) {
-        var t = hTriples[ti];
-        var rc = t.right;
-        var nc = t.dst;
-        var rA = t.left === CENTER_MIRROR_MARKER ? 63 - rc : 64 + t.left;
-        var rD = 64 + nc;
-        var rB = 64 + rc;
+      var isWideActive = !!(this.wideEnabled && this.wideLoW > 320);
 
-        var lA = t.left === CENTER_MIRROR_MARKER ? 64 + rc : 63 - t.left;
-        var lD = 63 - nc;
-        var lB = 63 - rc;
+      if (!isWideActive) {
+        // 5. Blend 6 × 2 = 12 newly recycled columns across all 86 physical rows (`0x0514..0x05e8`).
+        var colors = this.colors;
+        for (var ti = 0; ti < 6; ti++) {
+          var t = hTriples[ti];
+          var rc = t.right;
+          var nc = t.dst;
+          var rA = t.left === CENTER_MIRROR_MARKER ? 63 - rc : 64 + t.left;
+          var rD = 64 + nc;
+          var rB = 64 + rc;
 
-        for (var r = 0; r < GRID_H; r++) {
-          var rowOff = r * GRID_W;
-          colors[rowOff + rD] = this.blendColCell(colors[rowOff + rA], colors[rowOff + rB], maskA);
-        }
-        for (var r = 0; r < GRID_H; r++) {
-          var rowOff = r * GRID_W;
-          colors[rowOff + lD] = this.blendColCell(colors[rowOff + lA], colors[rowOff + lB], maskA);
-        }
-      }
+          var lA = t.left === CENTER_MIRROR_MARKER ? 64 + rc : 63 - t.left;
+          var lD = 63 - nc;
+          var lB = 63 - rc;
 
-      // 6. Blend 4 × 2 = 8 newly recycled rows across all 128 Copper color words (`0x05ea..0x06a8`).
-      for (var ti = 0; ti < 4; ti++) {
-        var t = vTriples[ti];
-        // First: bottom half `(srcA, dst, srcB)`
-        var saOff = t.srcA * GRID_W;
-        var sdOff = t.dst * GRID_W;
-        var sbOff = t.srcB * GRID_W;
-        for (var c = 0; c < GRID_W; c++) {
-          colors[sdOff + c] = this.blendRowCell(colors[saOff + c], colors[sbOff + c], maskB);
+          for (var r = 0; r < GRID_H; r++) {
+            var rowOff = r * GRID_W;
+            colors[rowOff + rD] = this.blendColCell(colors[rowOff + rA], colors[rowOff + rB], maskA);
+          }
+          for (var r = 0; r < GRID_H; r++) {
+            var rowOff = r * GRID_W;
+            colors[rowOff + lD] = this.blendColCell(colors[rowOff + lA], colors[rowOff + lB], maskA);
+          }
         }
-        // Second: top half `(85 - srcA, 85 - dst, 85 - srcB)`
-        saOff = (85 - t.srcA) * GRID_W;
-        sdOff = (85 - t.dst) * GRID_W;
-        sbOff = (85 - t.srcB) * GRID_W;
-        for (var c = 0; c < GRID_W; c++) {
-          colors[sdOff + c] = this.blendRowCell(colors[saOff + c], colors[sbOff + c], maskB);
+
+        // 6. Blend 4 × 2 = 8 newly recycled rows across all 128 Copper color words (`0x05ea..0x06a8`).
+        for (var ti = 0; ti < 4; ti++) {
+          var t = vTriples[ti];
+          // First: bottom half `(srcA, dst, srcB)`
+          var saOff = t.srcA * GRID_W;
+          var sdOff = t.dst * GRID_W;
+          var sbOff = t.srcB * GRID_W;
+          for (var c = 0; c < GRID_W; c++) {
+            colors[sdOff + c] = this.blendRowCell(colors[saOff + c], colors[sbOff + c], maskB);
+          }
+          // Second: top half `(85 - srcA, 85 - dst, 85 - srcB)`
+          saOff = (85 - t.srcA) * GRID_W;
+          sdOff = (85 - t.dst) * GRID_W;
+          sbOff = (85 - t.srcB) * GRID_W;
+          for (var c = 0; c < GRID_W; c++) {
+            colors[sdOff + c] = this.blendRowCell(colors[saOff + c], colors[sbOff + c], maskB);
+          }
         }
       }
 
@@ -11860,35 +11864,29 @@
       for (var wy = 0; wy < frameH; wy++) {
         var fy = wy - fyOff;
         var rowOff = wy * loW;
+        var v = (fy - 8.0) / 50.0;
+        if (v < 0) v = 0;
+        if (v > 1) v = 1;
         for (var wx = 0; wx < loW; wx++) {
           var fx = wx - fxOff;
-          if (fx >= 16 && fx <= 335 && fy >= 0 && fy < FRAME_H) {
-            map[rowOff + wx] = fy * FRAME_W + fx;
+          var srcX;
+          if (fx >= 0 && fx <= R_MAX) {
+            srcX = fx;
+          } else if (fx > R_MAX) {
+            var d = fx - R_MAX;
+            var p = d % R_SPAN;
+            srcX = p <= R_LEN ? (R_MAX - p) : (R_MIN + (p - R_LEN));
           } else {
-            var topY = 35.0 - 0.1045 * fx;
-            var botY = 97.6 - 0.160 * fx;
-            var v = (fy - topY) / (botY - topY);
-            if (v < 0) v = 0;
-            if (v > 1) v = 1;
-            var srcX;
-            if (fx >= 0 && fx <= R_MAX) {
-              srcX = fx;
-            } else if (fx > R_MAX) {
-              var d = fx - R_MAX;
-              var p = d % R_SPAN;
-              srcX = p <= R_LEN ? (R_MAX - p) : (R_MIN + (p - R_LEN));
-            } else {
-              var d = -fx;
-              var p = d % L_SPAN;
-              srcX = p <= L_LEN ? p : (L_SPAN - p);
-            }
-            var mn = minNZ[srcX];
-            var mx = maxNZ[srcX];
-            var srcY = Math.round(mn + v * (mx - mn));
-            if (srcY < mn) srcY = mn;
-            if (srcY > mx) srcY = mx;
-            map[rowOff + wx] = srcY * FRAME_W + srcX;
+            var d = -fx;
+            var p = d % L_SPAN;
+            srcX = p <= L_LEN ? p : (L_SPAN - p);
           }
+          var mn = minNZ[srcX];
+          var mx = maxNZ[srcX];
+          var srcY = Math.round(mn + v * (mx - mn));
+          if (srcY < mn) srcY = mn;
+          if (srcY > mx) srcY = mx;
+          map[rowOff + wx] = srcY * FRAME_W + srcX;
         }
       }
       this.wideRibbonMap = map;
@@ -15619,12 +15617,17 @@
           'uniform float u_palXOff;\n' +
           'varying vec2 v_amiga;\n' +
           'vec2 mapRibbonCoord(float fx, float fy) {\n' +
-          '  if (fx >= 16.0 && fx <= 335.0 && fy >= 0.0 && fy <= 95.0) {\n' +
+          '  if (u_loW <= 320.5 && fx >= 16.0 && fx <= 335.0 && fy >= 0.0 && fy <= 95.0) {\n' +
           '    return vec2(fx, fy);\n' +
           '  }\n' +
-          '  float topY = 35.0 - 0.1045 * fx;\n' +
-          '  float botY = 97.6 - 0.160 * fx;\n' +
-          '  float v = clamp((fy - topY) / (botY - topY), 0.0, 1.0);\n' +
+          '  float v;\n' +
+          '  if (u_loW > 320.5) {\n' +
+          '    v = clamp((fy - 8.0) / 50.0, 0.0, 1.0);\n' +
+          '  } else {\n' +
+          '    float topY = 35.0 - 0.1045 * fx;\n' +
+          '    float botY = 97.6 - 0.160 * fx;\n' +
+          '    v = clamp((fy - topY) / (botY - topY), 0.0, 1.0);\n' +
+          '  }\n' +
           '  float sx;\n' +
           '  if (fx >= 0.0 && fx <= 350.0) {\n' +
           '    sx = fx;\n' +
@@ -16808,7 +16811,7 @@
         }
         vblQueue.length = 0;
 
-        var interp = engine.isInterpolatedStage();
+        var interp = (lowResMode && !glReady) ? false : engine.isInterpolatedStage();
         var part1Gpu = hwSpriteActive && engine.prevStage === 'part1_intro' &&
           engine.part1 && engine.part1.suppressText;
         var part11Gpu = hwSpriteActive && engine.prevStage === 'part11_morph' &&
