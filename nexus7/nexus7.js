@@ -4009,10 +4009,10 @@
 
 
   /**
-   * Pre-warms Part 04 widescreen/4:3 backdrop caches and JIT-compiles the hot
-   * `_stampSphereRows` inner loop during Part 03 idle time without touching state.
+   * Pre-warms Part 04 widescreen/4:3 backdrop caches and JIT-compiles both `_stampSphereRows`
+   * and `render` into `scratchFb` without leaving mutated playback state.
    */
-  Part04Sphere.prototype.warmup = function () {
+  Part04Sphere.prototype.warmup = function (scratchFb) {
       var ww = this.wideLoW > SRC_W ? this.wideLoW : 0;
       var dstW = ww > SRC_W ? ww : SRC_W;
       if (ww > SRC_W) {
@@ -4024,6 +4024,10 @@
       for (var i = 0; i < 4; i++) {
         this._stampSphereRows(scratch, dstW, (dstW - SPH_W) >> 1, 28, this.axisX, this.axisY, this.axisZ);
       }
+      if (scratchFb) {
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+      }
+      this.reset();
     };
 
 
@@ -4409,6 +4413,27 @@
         var b = clamp((((db - sb) * t) >> 4) + sb, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
+    };
+
+
+  /** Pre-allocates wide backdrop buffers and JIT-warms both meshes without mutating state. */
+  Part05Gouraud.prototype.warmup = function (loW, scratchFb) {
+      var dstW = loW > SRC_W ? loW : SRC_W;
+      if (loW > SRC_W && (!this.wideCanvas || this.wideBufW !== loW)) {
+        this.wideBufW = loW;
+        this.wideBgPixels = getWideBg(this.bgPixels, 'part04', loW);
+        this.wideBgCache = new Uint32Array(loW * SRC_H);
+        this.wideCanvas = new Uint32Array(loW * SRC_H);
+        this.cachedWideBgT = -1;
+      }
+      if (scratchFb) {
+        this.useMesh2 = false;
+        this.objCy = 128;
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+        this.useMesh2 = true;
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+      }
+      this.reset();
     };
 
 
@@ -5358,6 +5383,26 @@
     };
 
 
+  /** Pre-warms Part 06 wide mask & HIRES/LoRes scanline compositing JIT loops cleanly. */
+  Part06Crack.prototype.warmup = function (loW, hires, scratchFb) {
+      var isWide = loW > SRC_W;
+      var dstW = isWide ? (hires ? (loW << 1) : loW) : (hires ? 640 : SRC_W);
+      if (isWide) {
+        this.wideEnabled = true;
+        this.wideLoW = loW;
+        this._ensureMaskWide(loW, (loW - SRC_W) >>> 1, hires);
+      } else {
+        this._ensureMask43();
+      }
+      if (scratchFb && scratchFb.length >= dstW * SRC_H) {
+        this.progress = 180;
+        this.stepVbl();
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+      }
+      this.reset();
+    };
+
+
   Part06Crack.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.hasPrevCrack) ? alpha : 0;
       var curProg = a > 0
@@ -6219,6 +6264,32 @@
     };
 
 
+  /** Pre-allocates wide beam/portal buffers, `part04` background wings, and warms JIT cleanly. */
+  Part07Beams.prototype.warmup = function (loW, scratchFb) {
+      var isWide = loW > SRC_W;
+      if (isWide) {
+        var dStride = loW + 1;
+        if (this.wideBufW !== loW || !this.wideBeamDelta) {
+          this.wideBufW = loW;
+          this.wideBeamDelta = new Int8Array(SRC_H * dStride);
+          this.widePortalMask = new Uint8Array(loW * SRC_H);
+          this.wideCanvas = new Uint32Array(loW * SRC_H);
+          var wideBg = getWideBg(this.bgPixels, 'part04', loW);
+          this.wideBgShifted = new Uint8Array(loW * SRC_H);
+          for (var i = 0; i < loW * SRC_H; i++) {
+            this.wideBgShifted[i] = BG_REMAP[wideBg[i] & 3] << 4;
+          }
+        }
+      }
+      var dstW = isWide ? loW : SRC_W;
+      if (scratchFb && scratchFb.length >= dstW * SRC_H) {
+        this.stepVbl(0x0D00);
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+      }
+      this.reset();
+    };
+
+
   Part07Beams.prototype._renderWide = function (outFb, width, loW, hires) {
       var dStride = loW + 1;
       if (this.wideBufW !== loW || !this.wideBeamDelta) {
@@ -6875,6 +6946,39 @@
         }
       }
       this.wideBg = out;
+      if (!this.wideBoltsFb || this.wideBoltsW !== loW) {
+        this.wideBoltsW = loW;
+        this.wideBoltsFb = new Uint8Array(loW * SRC_H);
+      }
+    };
+
+
+  /**
+   * Pre-warms Part 08 Phase A ("SHADE CLUSTER") and Phase B ("USE YOUR PERCEPTION")
+   * buffers and JIT hot paths cleanly during pre-playback idle time.
+   */
+  Part08Void.prototype.warmup = function (loW, hires, scratchFb) {
+      var isWide = loW > SRC_W;
+      var dstW = isWide ? (hires ? (loW << 1) : loW) : (hires ? HIRES_W : SRC_W);
+      if (isWide) {
+        this.wideLoW = loW;
+        this._ensureWideBg(loW);
+      }
+      if (scratchFb && scratchFb.length >= dstW * SRC_H) {
+        this.activeDots = 7500;
+        this._projectWalk(0x1234, 0x5678, 0x9ABC);
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+        this.inPhaseB = true;
+        this.pbHidden = false;
+        this.pbRevealedLines = 6;
+        this.bolts[0].z = 12;
+        this._stepPhaseB(0x1301);
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+        this.pbHidden = true;
+        this.pbRevealedLines = 0;
+        this.render(scratchFb, dstW, SRC_H, 0.0);
+      }
+      this.reset();
     };
 
 
@@ -6897,7 +7001,7 @@
     };
 
 
-  /** Liang-Barsky clips segment `(x0, y0)-(x1, y1)` against `[0..fbW-1] x [0..SRC_H-1]` and rasterizes. */
+  /** Liang-Barsky clips segment `(x0, y0)-(x1, y1)` against `[0..fbW-1] x [0..SRC_H-1]` and rasterizes without heap allocations. */
   Part08Void.prototype._clipDrawBoltW = function (fb, fbW, x0, y0, x1, y1, shade) {
       var maxX = fbW - 1;
       var maxY = SRC_H - 1;
@@ -6905,21 +7009,24 @@
       var dy = y1 - y0;
       var t0 = 0;
       var t1 = 1;
-      var p = [-dx, dx, -dy, dy];
-      var q = [x0, maxX - x0, y0, maxY - y0];
-      for (var i = 0; i < 4; i++) {
-        if (p[i] === 0) {
-          if (q[i] < 0) return;
-        } else {
-          var r = q[i] / p[i];
-          if (p[i] < 0) {
-            if (r > t1) return;
-            if (r > t0) t0 = r;
-          } else {
-            if (r < t0) return;
-            if (r < t1) t1 = r;
-          }
-        }
+      var r;
+      if (dx === 0) {
+        if (x0 < 0 || maxX - x0 < 0) return;
+      } else if (dx > 0) {
+        r = -x0 / -dx; if (r > t1) return; if (r > t0) t0 = r;
+        r = (maxX - x0) / dx; if (r < t0) return; if (r < t1) t1 = r;
+      } else {
+        r = -x0 / -dx; if (r < t0) return; if (r < t1) t1 = r;
+        r = (maxX - x0) / dx; if (r > t1) return; if (r > t0) t0 = r;
+      }
+      if (dy === 0) {
+        if (y0 < 0 || maxY - y0 < 0) return;
+      } else if (dy > 0) {
+        r = -y0 / -dy; if (r > t1) return; if (r > t0) t0 = r;
+        r = (maxY - y0) / dy; if (r < t0) return; if (r < t1) t1 = r;
+      } else {
+        r = -y0 / -dy; if (r < t0) return; if (r < t1) t1 = r;
+        r = (maxY - y0) / dy; if (r > t1) return; if (r > t0) t0 = r;
       }
       var cx0 = Math.round(x0 + t0 * dx);
       var cy0 = Math.round(y0 + t0 * dy);
@@ -7055,15 +7162,12 @@
       var d6 = (a3 - az) & mask;
 
       var s4 = this.sin4k;
-      function sin(i) { return s4[i]; }
-      function cos(i) { return s4[1024 + i]; }
-
-      var vxX = (cos(d2) + cos(d1)) >> 1;
-      var vxY = (sin(d1) - sin(d2)) >> 1;
-      var vyX = (((cos(d4) + cos(d5) - cos(d3) - cos(d6)) >> 1) + sin(a4) - sin(a5)) >> 1;
-      var vyY = (((sin(d5) + sin(d3) - sin(d4) - sin(d6)) >> 1) + cos(a4) + cos(a5)) >> 1;
-      var vzX = (((sin(d4) + sin(d5) - sin(d3) - sin(d6)) >> 1) + cos(a5) - cos(a4)) >> 1;
-      var vzY = (((cos(d4) - cos(d5) - cos(d3) + cos(d6)) >> 1) + sin(a4) + sin(a5)) >> 1;
+      var vxX = (s4[1024 + d2] + s4[1024 + d1]) >> 1;
+      var vxY = (s4[d1] - s4[d2]) >> 1;
+      var vyX = (((s4[1024 + d4] + s4[1024 + d5] - s4[1024 + d3] - s4[1024 + d6]) >> 1) + s4[a4] - s4[a5]) >> 1;
+      var vyY = (((s4[d5] + s4[d3] - s4[d4] - s4[d6]) >> 1) + s4[1024 + a4] + s4[1024 + a5]) >> 1;
+      var vzX = (((s4[d4] + s4[d5] - s4[d3] - s4[d6]) >> 1) + s4[1024 + a5] - s4[1024 + a4]) >> 1;
+      var vzY = (((s4[1024 + d4] - s4[1024 + d5] - s4[1024 + d3] + s4[1024 + d6]) >> 1) + s4[a4] + s4[a5]) >> 1;
 
       var pxFp = (Math.imul(this.headX, vxX) + Math.imul(this.headY, vyX) + Math.imul(this.headZ, vzX) + 0x00300000) | 0;
       var pyFp = (Math.imul(this.headX, vxY) + Math.imul(this.headY, vyY) + Math.imul(this.headZ, vzY) + 0x00310000) | 0;
@@ -9142,6 +9246,11 @@
       this.wideRoomBg = null;
       this.wideRoomCanvas = null;
       this.cachedWideColorT = -1;
+      this._lampPx = new Int32Array(40);
+      this._lampPy = new Int32Array(40);
+      this._lampPz = new Int32Array(40);
+      this._lampVx = new Int32Array(40);
+      this._lampVy = new Int32Array(40);
       this.lastSphereD5 = 0;
       this.lastSphereCyOff = -33;
       this.lastColorT = 0;
@@ -9569,11 +9678,11 @@
       var cxScr = 165 + padLo + sc.dxOff;
       var cyScr = 128 + 32 + sc.dyOff;
 
-      var px = new Int32Array(40);
-      var py = new Int32Array(40);
-      var pz = new Int32Array(40);
-      var vx = new Int32Array(40);
-      var vy = new Int32Array(40);
+      var px = this._lampPx;
+      var py = this._lampPy;
+      var pz = this._lampPz;
+      var vx = this._lampVx;
+      var vy = this._lampVy;
 
       for (var i = 0; i < 40; i++) {
         var p = this.getNode(18 + i * 6);
@@ -9986,11 +10095,11 @@
       var cxScr = 165 + sc.dxOff;
       var cyScr = 128 + sc.dyOff;
 
-      var px = new Int32Array(40);
-      var py = new Int32Array(40);
-      var pz = new Int32Array(40);
-      var vx = new Int32Array(40);
-      var vy = new Int32Array(40);
+      var px = this._lampPx;
+      var py = this._lampPy;
+      var pz = this._lampPz;
+      var vx = this._lampVx;
+      var vy = this._lampVy;
 
       for (var i = 0; i < 40; i++) {
         var p = this.getNode(18 + i * 6);
@@ -10634,6 +10743,36 @@
           if (idx !== 0) dst[dstBase + sx] = banks[idx];
         }
       }
+    };
+
+
+  /** Pre-warms Part 11A room + Part 11B Celtic Swirl sphere (`tex90` and `tex11b` branches) without mutating playback state. */
+  Part11Morph.prototype.warmup = function (loW, padLo, scratchFb) {
+      var isWide = loW > SRC_W;
+      var dstW = isWide ? loW : SRC_W;
+      if (isWide) {
+        this._ensureWideRoomBg(loW, padLo);
+        if (this.wideBufW !== loW || !this.wideCanvas) {
+          this.wideBufW = loW;
+          this.wideBg11b = getWideBg(this.bg11b, 'part11b', loW);
+          this.wideBg11bCache = new Uint32Array(loW * SRC_H);
+          this.wideCanvas = new Uint32Array(loW * SRC_H);
+          this.cachedWideColorT = -1;
+        }
+      }
+      this._ensureSpherePalette(0.5, !isWide);
+      this.dispRoll = 0;
+      this._ensureSphereSurface();
+      this.dispRoll = 32;
+      this._ensureSphereSurface();
+      if (scratchFb && scratchFb.length >= dstW * SRC_H) {
+        this.isSpherePhase = false;
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+        this.isSpherePhase = true;
+        this.render(scratchFb, dstW, SRC_H, 0.5);
+        this.getSphereSprite(0.5);
+      }
+      this.reset();
     };
 
 
@@ -13944,7 +14083,17 @@
       this.lastSyncWord = 0;
       this.prevStage = ActiveStage.PART1_INTRO;
       this._fb43 = null;
+      this._warmScratch = null;
+      this._warmedStepsMask = 0;
     }
+
+
+  DemoEngine.prototype._getWarmScratch = function (minLen) {
+      if (!this._warmScratch || this._warmScratch.length < minLen) {
+        this._warmScratch = new Uint32Array(minLen);
+      }
+      return this._warmScratch;
+    };
 
 
   DemoEngine.prototype.syncWord = function () {
@@ -14334,28 +14483,44 @@
    * @returns {boolean}
    */
   DemoEngine.prototype.prepareWideStep = function (stepIdx) {
-      var loW = this.wideLoW;
-      if (loW <= 320) return true;
+      if ((this._warmedStepsMask & (1 << stepIdx)) !== 0) return true;
+      var loW = this.wideLoW > 320 ? this.wideLoW : 320;
+      var isWide = loW > 320;
       var padLo = (loW - 320) >>> 1;
+      var scratch = this._getWarmScratch(loW * 2 * 256);
       switch (stepIdx) {
         case 0:
+          if (!isWide) {
+            this._warmedStepsMask |= 1;
+            return true;
+          }
           if (!this.part9.stepWideTexBuild()) return false;
           this.part9._ensureWideBuffers(loW);
+          this._warmedStepsMask |= 1;
           return true;
         case 1:
-          this.part11._ensureWideRoomBg(loW, padLo);
-          getWideBg(this.part11.bg11b, 'part11b', loW);
+          this.part11.warmup(loW, padLo, scratch);
+          if (isWide) getWideBg(this.part11.bg11b, 'part11b', loW);
+          this.part5.warmup(loW, scratch);
+          this._warmedStepsMask |= 2;
           return true;
         case 2:
-          this.part14._ensureWideBuffers(loW);
-          this.part13._ensureWideBuffers(loW);
+          if (isWide) {
+            this.part14._ensureWideBuffers(loW);
+            this.part13._ensureWideBuffers(loW);
+          }
+          this.part7.warmup(loW, scratch);
+          this._warmedStepsMask |= 4;
           return true;
         case 3:
-          this.part8._ensureWideBg(loW);
-          this.part6._ensureMaskWide(loW, padLo, true);
-          this.part12._ensureWideBuffers(loW);
-          getWideBg(this.part4.bgPixels, 'part04', loW);
-          this.part2._ensureWideCols(loW >>> 2);
+          this.part8.warmup(loW, true, scratch);
+          this.part6.warmup(loW, isWide, scratch);
+          if (isWide) {
+            this.part12._ensureWideBuffers(loW);
+            getWideBg(this.part4.bgPixels, 'part04', loW);
+            this.part2._ensureWideCols(loW >>> 2);
+          }
+          this._warmedStepsMask |= 8;
           return true;
         default:
           return true;
@@ -14363,9 +14528,12 @@
     };
 
 
-  /** Pre-warms Part 04 Golden-Ring Sphere caches & JIT while Nexus 7 Title sits idle. */
+  /** Pre-warms Part 04 Golden-Ring Sphere caches & JIT while Nexus 7 Title or blackout sits idle. */
   DemoEngine.prototype.preparePart4 = function () {
-      this.part4.warmup();
+      if ((this._warmedStepsMask & 16) !== 0) return;
+      var loW = this.wideLoW > 320 ? this.wideLoW : 320;
+      this.part4.warmup(this._getWarmScratch(loW * 2 * 256));
+      this._warmedStepsMask |= 16;
     };
 
 
@@ -16983,7 +17151,7 @@
               engine.preparePart4();
             }
           }, 50);
-          if (widescreen && typeof engine.prepareWideStep === 'function') {
+          if (typeof engine.prepareWideStep === 'function') {
             setTimeout(function () {
               if (started && !engine.paused && engine.prevStage === 'part3_title') engine.prepareWideStep(1);
             }, 400);
@@ -16993,7 +17161,7 @@
             setTimeout(function () {
               if (started && !engine.paused && engine.prevStage === 'part3_title') {
                 engine.prepareWideStep(3);
-                if (engine.part9 && engine.part9.wideBaseR) engine.prepareWideStep(0);
+                if (widescreen && engine.part9 && engine.part9.wideBaseR) engine.prepareWideStep(0);
                 ensurePart13GlTextures();
               }
             }, 1200);
@@ -17399,25 +17567,35 @@
             function ifRoom(minRemainMs, fn) {
               if (!started && (START_PAUSE_MS - (nowMs() - t0)) > minRemainMs) fn();
             }
+            function logWarmStep(label, fn) {
+              var w0 = nowMs();
+              fn();
+              _n7Tel('WARM', label + ' ' + (nowMs() - w0).toFixed(1) + 'ms');
+            }
             setTimeout(function () {
-              ifRoom(600, function () { engine.preparePart4(); });
-            }, 150);
-            if (widescreen && typeof engine.prepareWideStep === 'function') {
+              ifRoom(600, function () { logWarmStep('part04', function () { engine.preparePart4(); }); });
+            }, 80);
+            if (typeof engine.prepareWideStep === 'function') {
               setTimeout(function () {
-                ifRoom(550, function () { engine.prepareWideStep(1); });
+                ifRoom(550, function () { logWarmStep('step1(p11+p5)', function () { engine.prepareWideStep(1); }); });
+              }, 250);
+              setTimeout(function () {
+                ifRoom(500, function () { logWarmStep('step2(p7+p13+p14)', function () { engine.prepareWideStep(2); }); });
               }, 450);
               setTimeout(function () {
-                ifRoom(500, function () { engine.prepareWideStep(2); });
-              }, 750);
-              setTimeout(function () {
-                ifRoom(450, function () { engine.prepareWideStep(3); });
-              }, 1050);
+                ifRoom(450, function () { logWarmStep('step3(p6+p8+p12)', function () { engine.prepareWideStep(3); }); });
+              }, 650);
+            }
+            if (widescreen) {
               setTimeout(function () {
                 if (!started && (START_PAUSE_MS - (nowMs() - t0)) > 350) {
                   launchPart09WideWorker(false);
                 }
-              }, 1350);
+              }, 850);
             }
+            setTimeout(function () {
+              ifRoom(350, function () { logWarmStep('p13gl-tex', function () { ensurePart13GlTextures(); }); });
+            }, 1050);
             // Pre-warm GPU texture upload / compositor path while still holding black screen
             var gpuWarmDelay = Math.max(50, (START_PAUSE_MS - 350) - (nowMs() - t0));
             setTimeout(function () {
