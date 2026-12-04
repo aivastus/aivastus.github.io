@@ -11579,10 +11579,11 @@
   var MAX_PTS = 24;
   var MAX_SLOTS = 64;
   var BLACK_ABGR = packAbgr(0, 0, 0);
-  var FLAT_REF_T = 22;
-  var FLAT_SPACING_K = 6.45;
-  var FLAT_SPEED_PX = 6.75;
-  var FLAT_SPACE_PX = 52.0;
+  var FLAT_REF_T = 24;
+  var FLAT_SPACING_K = 5.5;
+  var FLAT_SPEED_PX = 5.75;
+  var FLAT_SPACE_PX = 48.0;
+  var FLAT_SLOPE = -0.15346;
 
   function sByte(byteOff) {
     return sinQ8((byteOff & 0x0FFF) >> 1);
@@ -11884,7 +11885,7 @@
       this._ensureRibbonBounds();
       var fxOff = (loW - FRAME_W) >> 1; // maps 4:3 active fx=16..335 cleanly into center of loW
       var extraR = Math.max(0, (loW - fxOff) - 335);
-      var fyOff = Math.min(48, Math.max(8, Math.ceil(extraR * 0.12) + 4));
+      var fyOff = Math.min(64, Math.max(20, Math.ceil(extraR * 0.16) + 20));
       var frameH = Math.min(256 - (96 - fyOff), FRAME_H + fyOff * 2);
       this.wBufLoW = loW;
       this.wFrameH = frameH;
@@ -11914,11 +11915,12 @@
       for (var wy = 0; wy < frameH; wy++) {
         var fy = wy - fyOff;
         var rowOff = wy * loW;
-        var v = (fy - 2.0) / 43.0;
-        if (v < 0) v = 0;
-        if (v > 1) v = 1;
         for (var wx = 0; wx < loW; wx++) {
           var fx = wx - fxOff;
+          var topFy = 30.3 - 0.15346 * fx;
+          var v = (fy - topFy) / 43.2;
+          if (v < 0) v = 0;
+          if (v > 1) v = 1;
           var srcX;
           if (fx >= 0 && fx <= R_MAX) {
             srcX = fx;
@@ -12308,6 +12310,7 @@
         var fGlyph = (this.flatMode && slot.flatGi >= 0) ? this.glyphs[slot.flatGi] : null;
         var numC = fGlyph ? fGlyph.numContours : slot.numContours;
         var flatXOff = fGlyph ? (slot.flatX + flatShiftX) : 0;
+        var flatYOff = fGlyph ? ((flatXOff - halfW) * FLAT_SLOPE) : 0;
         for (var ci = 0; ci < numC; ci++) {
           var n;
           if (fGlyph) {
@@ -12316,7 +12319,7 @@
             if (n < 3) continue;
             for (var pi = 0; pi < n; pi++) {
               sxArr[pi] = fc.px[pi] + flatXOff;
-              syArr[pi] = fc.py[pi];
+              syArr[pi] = fc.py[pi] + flatYOff;
             }
           } else {
             var c = slot.contours[ci];
@@ -12393,18 +12396,20 @@
       var sx = this.sxScratch;
       var sy = this.syScratch;
       var slotIdx = this.head;
+      var halfLoW = loW * 0.5;
       while (slotIdx !== this.tail) {
         var slot = this.slots[slotIdx];
         var fGlyph = (this.flatMode && slot.flatGi >= 0) ? this.glyphs[slot.flatGi] : null;
         var numC = fGlyph ? fGlyph.numContours : slot.numContours;
         var flatXOff = fGlyph ? (slot.flatX + flatShiftX) : 0;
+        var flatYOff = fGlyph ? ((flatXOff - halfLoW) * FLAT_SLOPE) : 0;
         for (var ci = 0; ci < numC; ci++) {
           if (fGlyph) {
             var fc = fGlyph.flatContours[ci];
             if (fc.count < 3) continue;
             for (var pi = 0; pi < fc.count; pi++) {
               sx[pi] = Math.round(fc.px[pi] + flatXOff);
-              sy[pi] = Math.round(fc.py[pi] - 96.0 + fyOff);
+              sy[pi] = Math.round(fc.py[pi] + flatYOff - 96.0 + fyOff);
             }
             this.drawFilledPolyW(mask, loW, frameH, sx, sy, fc.count);
           } else {
@@ -15672,7 +15677,8 @@
           '  }\n' +
           '  float v;\n' +
           '  if (u_loW > 320.5) {\n' +
-          '    v = clamp((fy - 2.0) / 43.0, 0.0, 1.0);\n' +
+          '    float topFy = 30.3 - 0.15346 * fx;\n' +
+          '    v = clamp((fy - topFy) / 43.2, 0.0, 1.0);\n' +
           '  } else {\n' +
           '    float topY = 35.0 - 0.1045 * fx;\n' +
           '    float botY = 97.6 - 0.160 * fx;\n' +
