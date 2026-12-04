@@ -11580,10 +11580,11 @@
   var MAX_SLOTS = 64;
   var BLACK_ABGR = packAbgr(0, 0, 0);
   var FLAT_REF_T = 24;
-  var FLAT_SPACING_K = 5.5;
-  var FLAT_SPEED_PX = 5.75;
+  var FLAT_ORTHO_D = 166.0;
+  var FLAT_SPACING_K = 5.85;
+  var FLAT_SPEED_PX = 5.85;
   var FLAT_SPACE_PX = 48.0;
-  var FLAT_SLOPE = -0.15346;
+  var FLAT_SLOPE = -34.0 / 245.0;
 
   function sByte(byteOff) {
     return sinQ8((byteOff & 0x0FFF) >> 1);
@@ -11744,9 +11745,9 @@
       this.flatTextLen = trimLen;
       var totalFlatPx = 0;
 
-      // Pre-project canonical 3D beveled glyphs at mid-flight depth `FLAT_REF_T` for
-      // constant-speed widescreen scrolling (preserving full 3D chrome bevels without
-      // right-to-left perspective speedup or width-dependent tempo jumps).
+      // Pre-project canonical 3D beveled glyphs with orthographic constant depth `FLAT_ORTHO_D`
+      // so parallel vertical stems keep uniform inter-letter spacing from top to bottom across
+      // widescreen displays instead of perspective-flaring bottoms touching before tops do.
       var flatGlobalMinX = 1e9;
       for (var g = 0; g < MAX_GLYPHS; g++) {
         var glyph = this.glyphs[g];
@@ -11759,10 +11760,8 @@
           for (var pi = 0; pi < c.count; pi++) {
             var cx = c.x[pi] + FLAT_REF_T * this.velX;
             var cy = c.y[pi] + FLAT_REF_T * this.velY;
-            var cz = c.z[pi] + FLAT_REF_T * this.velZ;
-            var d = cz / 256.0 + 128.0;
-            var sx = cx / d;
-            var sy = cy / d + 144.0;
+            var sx = cx / FLAT_ORTHO_D;
+            var sy = cy / FLAT_ORTHO_D + 144.0;
             px[pi] = sx;
             py[pi] = sy;
             if (sx < flatGlobalMinX) flatGlobalMinX = sx;
@@ -11885,7 +11884,7 @@
       this._ensureRibbonBounds();
       var fxOff = (loW - FRAME_W) >> 1; // maps 4:3 active fx=16..335 cleanly into center of loW
       var extraR = Math.max(0, (loW - fxOff) - 335);
-      var fyOff = Math.min(64, Math.max(20, Math.ceil(extraR * 0.16) + 20));
+      var fyOff = Math.min(72, Math.max(32, Math.ceil(extraR * 0.16) + 29));
       var frameH = Math.min(256 - (96 - fyOff), FRAME_H + fyOff * 2);
       this.wBufLoW = loW;
       this.wFrameH = frameH;
@@ -11917,8 +11916,8 @@
         var rowOff = wy * loW;
         for (var wx = 0; wx < loW; wx++) {
           var fx = wx - fxOff;
-          var topFy = 30.3 - 0.15346 * fx;
-          var v = (fy - topFy) / 43.2;
+          var topFy = 28.83 - 0.138776 * fx;
+          var v = (fy - topFy) / 46.37;
           if (v < 0) v = 0;
           if (v > 1) v = 1;
           var srcX;
@@ -15677,8 +15676,8 @@
           '  }\n' +
           '  float v;\n' +
           '  if (u_loW > 320.5) {\n' +
-          '    float topFy = 30.3 - 0.15346 * fx;\n' +
-          '    v = clamp((fy - topFy) / 43.2, 0.0, 1.0);\n' +
+          '    float topFy = 28.83 - 0.138776 * fx;\n' +
+          '    v = clamp((fy - topFy) / 46.37, 0.0, 1.0);\n' +
           '  } else {\n' +
           '    float topY = 35.0 - 0.1045 * fx;\n' +
           '    float botY = 97.6 - 0.160 * fx;\n' +
