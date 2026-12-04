@@ -14638,7 +14638,9 @@
 
   /** Returns active Part 11B Celtic Swirl whole-ball GPU sprite descriptor. */
   DemoEngine.prototype.getPart11SphereSprite = function (alpha) { if (alpha === undefined) alpha = 0;
-      if (this.prevStage === ActiveStage.PART11_MORPH) return this.part11.getSphereSprite(alpha);
+      if (this.prevStage === ActiveStage.PART11_MORPH && this.part11.suppressSphereSprite) {
+        return this.part11.getSphereSprite(alpha);
+      }
       return null;
     };
 
@@ -16240,6 +16242,12 @@
       if (gl && sprCanvas && sprFb32) {
         hwSpriteActive = true;
         engine.setHardwareSpriteMode(true);
+        // Desktop browsers (notably Chromium/Edge ANGLE D3D11 on Intel UHD) can stall to 30 fps
+        // when compositing a large 2D <canvas> putImageData overlay over a fullscreen WebGL canvas
+        // every VBL. Composite the 208x208 Celtic Swirl Ball directly into the single WebGL fb32!
+        if (!isSmartTvBrowser() && !isIosDevice() && !lowResMode && engine.part11) {
+          engine.part11.suppressSphereSprite = false;
+        }
       }
       if (p13GlReady && engine.part13) {
         engine.part13.glActive = true;
@@ -17138,7 +17146,7 @@
           fBuf32.set(fBuf32.subarray(96 * 352, 97 * 352), 97 * 352);
           fBuf32.set(fBuf32.subarray(99 * 352, 100 * 352), 98 * 352);
           fBuf32.set(fBuf32.subarray(194 * 352, 195 * 352), 195 * 352);
-          p13TexFrames[fi] = makeTex(gl13.TEXTURE0, 352, 196, gl13.RGBA, gl13.LINEAR, fBuf8);
+          p13TexFrames[fi] = makeTex(gl13.TEXTURE0, 352, 196, gl13.RGBA, gl13.NEAREST, fBuf8);
         }
 
         var bnd = new Uint8Array(352 * 4);
@@ -17173,8 +17181,8 @@
         var dpr = (!tvMode && !iosMode && !lowResMode)
           ? Math.min(2, rawDpr)
           : (sw >= 960 ? 1 : Math.min(1.5, rawDpr));
-        var maxGlW = (!tvMode && !iosMode && !lowResMode) ? 2560 : 1920;
-        var maxGlH = (!tvMode && !iosMode && !lowResMode) ? 1600 : 1080;
+        var maxGlW = (!tvMode && !iosMode && !lowResMode) ? 3840 : 1920;
+        var maxGlH = (!tvMode && !iosMode && !lowResMode) ? 2400 : 1080;
         var wantW = Math.min(maxGlW, Math.max(wideHiresW || 640, Math.round(sw * dpr)));
         var wantH = Math.min(maxGlH, Math.max(256, Math.round(sh * dpr)));
         if (p13Canvas.width !== wantW || p13Canvas.height !== wantH) {
