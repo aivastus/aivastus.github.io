@@ -1920,6 +1920,7 @@
       '    this.paused = false;',
       '    this.vblBatch = [];',
       '    var self = this;',
+      '    this._onVbl = function (sw) { self.vblBatch.push(sw); };',
       '    this.port.onmessage = function (ev) {',
       '      var msg = ev.data;',
       '      if (!msg) return;',
@@ -1947,7 +1948,7 @@
       '    }',
       '    var batch = this.vblBatch;',
       '    batch.length = 0;',
-      '    this.player.renderStereoF32(L, R, function (sw) { batch.push(sw); });',
+      '    this.player.renderStereoF32(L, R, this._onVbl);',
       '    if (batch.length > 0) {',
       "      this.port.postMessage({ type: 'vbls', syncWords: batch.slice() });",
       '    }',
@@ -2788,6 +2789,7 @@
       this.wideLoW = 0;
       this.wideCols = 0;
       this.widePlane = null;
+      this.logoTopY = 0; // Optional vertical logo shift (`9` in browser presentation clears iPad status bar)
       this.lineRgb = new Uint32Array(SRC_W);
       this.livePal = new Uint32Array(32);
       this.rayDx = new Int32Array(COLS);
@@ -3267,12 +3269,14 @@
         var plane = this.widePlane;
         var logoXByte = wCols - LOGO_W_BYTES;
 
+        var logoY = this.logoTopY | 0;
         if (wt.hires) {
           for (var sy = 0; sy < SRC_H; sy++) {
             var planeOff = sy * wCols;
             var dstBase = sy * width;
-            var inLogoY = sy < LOGO_H;
-            var logoRow = inLogoY ? sy * LOGO_W : 0;
+            var ly = sy - logoY;
+            var inLogoY = ly >= 0 && ly < LOGO_H;
+            var logoRow = inLogoY ? ly * LOGO_W : 0;
 
             for (var wx = 0; wx < wCols; wx++) {
               var vbyte = plane[planeOff + wx];
@@ -3313,8 +3317,9 @@
         for (var sy = 0; sy < SRC_H; sy++) {
           var planeOff = sy * wCols;
           var dstBase = sy * width;
-          var inLogoY = sy < LOGO_H;
-          var logoRow = inLogoY ? sy * LOGO_W : 0;
+          var ly = sy - logoY;
+          var inLogoY = ly >= 0 && ly < LOGO_H;
+          var logoRow = inLogoY ? ly * LOGO_W : 0;
 
           for (var wx = 0; wx < wCols; wx++) {
             var vbyte = plane[planeOff + wx];
@@ -3355,13 +3360,15 @@
       }
       var plane = this.voxelPlane;
 
+      var logoY = this.logoTopY | 0;
       // Fast direct 640×256 path (skips cropped bytes 0..7 + zero lineRgb / sxFp overhead)
       if (width === ACTIVE_W && height === SRC_H) {
         for (var sy = 0; sy < SRC_H; sy++) {
           var planeOff = sy * COLS;
           var dstBase = sy * ACTIVE_W;
-          var inLogoY = sy < LOGO_H;
-          var logoRow = inLogoY ? sy * LOGO_W : 0;
+          var ly = sy - logoY;
+          var inLogoY = ly >= 0 && ly < LOGO_H;
+          var logoRow = inLogoY ? ly * LOGO_W : 0;
 
           for (var bx = 8; bx < COLS; bx++) {
             var vbyte = plane[planeOff + bx];
@@ -3404,8 +3411,9 @@
         for (var sy = 0; sy < SRC_H; sy++) {
           var planeOff = sy * COLS;
           var dstBase = sy * 320;
-          var inLogoY = sy < LOGO_H;
-          var logoRow = inLogoY ? sy * LOGO_W : 0;
+          var ly = sy - logoY;
+          var inLogoY = ly >= 0 && ly < LOGO_H;
+          var logoRow = inLogoY ? ly * LOGO_W : 0;
 
           for (var bx = 8; bx < COLS; bx++) {
             var vbyte = plane[planeOff + bx];
@@ -3440,13 +3448,14 @@
       for (var dy = 0; dy < height; dy++) {
         var sy = ((dy * SRC_H) / height) | 0;
         var planeOff = sy * COLS;
-        var inLogoY = sy < LOGO_H;
+        var ly = sy - logoY;
+        var inLogoY = ly >= 0 && ly < LOGO_H;
 
         var x = 0;
         for (var bx = 0; bx < COLS; bx++) {
           var vbyte = plane[planeOff + bx];
           if (inLogoY && bx >= LOGO_X_BYTE && bx < LOGO_X_BYTE + LOGO_W_BYTES) {
-            var lOff = sy * LOGO_W + (bx - LOGO_X_BYTE) * 8;
+            var lOff = ly * LOGO_W + (bx - LOGO_X_BYTE) * 8;
             for (var bitI = 0; bitI < 8; bitI++) {
               var lcol = logo[lOff + bitI];
               if (lcol !== 0) {
@@ -7703,6 +7712,7 @@
 
       // Lazy arbitrary-aspect widescreen wing ring buffers & single-skull seamless 768×768 backdrop
       this.wideEnabled = false;
+      this.fullWidth43 = false; // Optional full-width 320px/640px wing extension in browser 4:3 (iPad)
       this.wideLoW = 0;
       this.widePadG = 0;
       this.wingCols = 0;
@@ -7781,7 +7791,7 @@
 
   Part09Warper.prototype._ensureWideBuffers = function (loW) {
       this._ensureWideTex();
-      var targetLoW = loW > 320 ? loW : (this.wideLoW > 320 ? this.wideLoW : 424);
+      var targetLoW = (loW && loW >= 320) ? loW : (this.wideLoW > 320 ? this.wideLoW : (this.fullWidth43 ? 320 : 424));
       var padG = ((targetLoW >>> 2) - GRID_W) >>> 1;
       var wCols = padG * 2;
       if (this.wingFrameRgb && this.wingCols === wCols) return;
@@ -7880,7 +7890,7 @@
         qY[i] = (ry * sc) >> 8;
       }
 
-      var isWide = this.wideEnabled || this.wideLoW > 320;
+      var isWide = this.wideEnabled || this.wideLoW > 320 || this.fullWidth43;
       if (!isWide) {
         var vTop = initCubic64(qX[1], qX[0], qX[9], qX[10]);
         var vTopTanV = (qX[2] - qX[1]) << 16;
@@ -8113,15 +8123,19 @@
 
       var frameRgb = this.frameRgb;
       var wt = resolveWideTarget(width, height, this.wideLoW);
-      if (wt) {
-        var loW = wt.loW;
-        this.wideEnabled = true;
-        this.wideLoW = loW;
+      var full43 = !wt && this.fullWidth43 && (width === 320 || width === 640) && height === 256;
+      if (wt || full43) {
+        var loW = wt ? wt.loW : 320;
+        var isWideMode = !!wt;
+        if (isWideMode) {
+          this.wideEnabled = true;
+          this.wideLoW = loW;
+        }
         this._ensureWideBuffers(loW);
         var padG = this.widePadG;
         var wCols = this.wingCols;
         var wFrame = this.wingFrameRgb;
-        var hires = wt.hires;
+        var hires = wt ? wt.hires : (width === 640);
         var hiresW = loW << 1;
         for (var gy = 0; gy < GRID_H; gy++) {
           var gRow = gy * GRID_W;
@@ -8166,10 +8180,11 @@
           outFb.set(outFb.subarray(row0, row0 + width), row0 + width);
         }
 
-        // Stamp `"MOTION BLUR"` HIRES sprite cleanly in the bottom-left corner (`hx = sprHx - 52` -> rests at `32`!)
+        // Stamp `"MOTION BLUR"` HIRES sprite cleanly in the bottom-left corner
+        // (`hx = sprHx - 52` in >320 widescreen; original `sprHx` = 84 in 4:3!)
         if (this.sprVisible && !this.suppressSprite) {
           var spr = this.spriteData;
-          var sprHx = this._interpSprHx(alpha) - 52;
+          var sprHx = this._interpSprHx(alpha) - (isWideMode ? 52 : 0);
           if (sprHx < hiresW && sprHx + SPR_W > 0) {
             for (var sy = SPR_Y0; sy < SPR_Y0 + SPR_H; sy++) {
               var sprRow = (sy - SPR_Y0) * SPR_W;
@@ -14444,6 +14459,14 @@
     };
 
 
+  /** Enables browser presentation polish (9-scanline Voxel logo margin for iPad status bar + edge-to-edge 4:3 Motion Blur). */
+  DemoEngine.prototype.setWebDisplayEnhancements = function (enabled) {
+      var on = !!enabled;
+      this.part2.logoTopY = on ? 9 : 0;
+      this.part9.fullWidth43 = on;
+    };
+
+
   /** Sets active widescreen LoRes width (`0` for 4:3, or multiple-of-8 `> 320`, e.g. `424` 16:9 / `520` 19.5:9). */
   DemoEngine.prototype.setWideWidth = function (loW) {
       var w = (loW && loW > 320) ? (loW | 0) : 0;
@@ -14490,7 +14513,7 @@
       var scratch = this._getWarmScratch(loW * 2 * 256);
       switch (stepIdx) {
         case 0:
-          if (!isWide) {
+          if (!isWide && !this.part9.fullWidth43) {
             this._warmedStepsMask |= 1;
             return true;
           }
@@ -14679,6 +14702,20 @@
     return /(NetCast|Web0S|webOS|Tizen|SmartTV|SMART-TV|BRAVIA|HbbTV|Viera|CrKey)/i.test(ua);
   }
 
+  /**
+   * Returns true on iOS / iPadOS browsers (including iPadOS 13+ "Desktop" Safari UAs).
+   * Apple mobile Safari `AudioWorklet` uses tiny 2.9 ms quanta on dual-core chips like
+   * iPad 5 (Apple A9), dropping audio during 60 fps canvas/WebGL rendering; routing iOS
+   * to the off-thread Worker + 2.6 s hardware lookahead buffer scheduler guarantees smooth audio.
+   */
+  function isIosDevice() {
+    var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+    if (/(iPad|iPhone|iPod)/i.test(ua)) return true;
+    var tp = (typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number')
+      ? navigator.maxTouchPoints : 0;
+    return /Macintosh/i.test(ua) && tp > 1;
+  }
+
   function asPromise(maybeThenable) {
     if (maybeThenable && typeof maybeThenable.then === 'function') {
       return maybeThenable;
@@ -14804,15 +14841,15 @@
         return unlockPromise;
       }
 
-      // Legacy / file:// / Smart TV / high-latency audio path:
+      // Legacy / file:// / Smart TV / iOS & iPadOS / high-latency audio path:
       // Schedule native AudioBuffers SYNCHRONOUSLY inside the user tap gesture with
-      // 2.5 s of hardware lookahead. On embedded Smart TVs (e.g. LG CX webOS Chrome 79
-      // with 43 ms ALSA baseLatency) and iOS 7–9 iPad 2, AudioWorklet's tiny 2.67 ms
-      // render quanta can drop frames during GC/compositor stalls, whereas native
-      // lookahead AudioBufferSourceNodes guarantee 100% continuous, glitch-free sound!
+      // 2.6 s of hardware lookahead (64-VBL quantum-aligned chunks from off-thread Worker).
+      // On Smart TVs and iPad/iPhone (e.g. dual-core A9 iPad 5 or webOS Chrome 79),
+      // AudioWorklet's tiny 2.7–2.9 ms quanta drop frames during GC/compositor/heavy-3D bursts,
+      // whereas native lookahead AudioBufferSourceNodes guarantee continuous glitch-free sound!
       var highLatencyCtx = !!(this.ctx && typeof this.ctx.baseLatency === 'number' && this.ctx.baseLatency >= 0.030);
       if (!this.ctx || !this.ctx.audioWorklet || typeof Blob === 'undefined' || typeof URL === 'undefined' ||
-          isSmartTvBrowser() || highLatencyCtx) {
+          isSmartTvBrowser() || isIosDevice() || highLatencyCtx) {
         if (this.ctx) {
           this._initBufferScheduler(pos, row, delaySec);
           this.mode = 'buffer';
@@ -15489,9 +15526,9 @@
       }
       this.mode = 'idle';
     };
-    return { isSmartTvBrowser: isSmartTvBrowser, WebAudioDriver: WebAudioDriver };
+    return { isSmartTvBrowser: isSmartTvBrowser, isIosDevice: isIosDevice, WebAudioDriver: WebAudioDriver };
   })();
-  var isSmartTvBrowser = __mod19.isSmartTvBrowser, WebAudioDriver = __mod19.WebAudioDriver;
+  var isSmartTvBrowser = __mod19.isSmartTvBrowser, isIosDevice = __mod19.isIosDevice, WebAudioDriver = __mod19.WebAudioDriver;
 
   /* ==========================================================================
    * MODULE: web/js/main.js
@@ -15622,9 +15659,11 @@
     '@media (hover: hover) { .n7-btn:hover { background: #fff; color: #000; } }',
     '.n7-sync { color: #fff; min-width: 60px; }',
     '.n7-hint { color: #aaa; font-size: 11px; }',
-    '#nexus7-debug { position: absolute; left: 8px; top: 8px; z-index: 25; pointer-events: none;',
-    '  padding: 4px 7px; background: rgba(0,0,0,0.78); border: 1px solid #0f0; color: #0f0;',
-    '  font-family: monospace; font-size: 11px; line-height: 1.35; white-space: pre-wrap; max-width: 92%; }',
+    '#nexus7-debug { position: absolute; right: 8px; bottom: 8px;',
+    '  right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom));',
+    '  z-index: 25; pointer-events: none; padding: 4px 7px; background: rgba(0,0,0,0.78);',
+    '  border: 1px solid #0f0; color: #0f0; font-family: monospace; font-size: 11px;',
+    '  line-height: 1.35; white-space: pre-wrap; max-width: 92%; }',
     '#nexus7-debug.hidden { display: none; }',
   ].join('\n');
 
@@ -16202,6 +16241,9 @@
     return loadAllAssets(baseUrl).then(function (assets) {
       _n7Log('assets-ok');
       var engine = new DemoEngine(assets);
+      if (typeof engine.setWebDisplayEnhancements === 'function') {
+        engine.setWebDisplayEnhancements(true);
+      }
       _n7Log('engine-ok');
       if (gl && sprCanvas && sprFb32) {
         hwSpriteActive = true;
@@ -17637,7 +17679,8 @@
 
         var wideWarmStarted = false;
         function launchPart09WideWorker(allowMainFallback) {
-          if (wideWarmStarted || !widescreen || typeof engine.prepareWideStep !== 'function') return;
+          var needP9Wide = widescreen || (engine.part9 && engine.part9.fullWidth43);
+          if (wideWarmStarted || !needP9Wide || typeof engine.prepareWideStep !== 'function') return;
           if (engine.part9 && engine.part9.wideBaseR) { wideWarmStarted = true; return; }
           wideWarmStarted = true;
           var p9w0 = nowMs();
@@ -17749,7 +17792,7 @@
                 ifRoom(450, function () { logWarmStep('step3(p6+p8+p12)', function () { engine.prepareWideStep(3); }); });
               }, 650);
             }
-            if (widescreen) {
+            if (widescreen || (engine.part9 && engine.part9.fullWidth43)) {
               setTimeout(function () {
                 if (!started && (START_PAUSE_MS - (nowMs() - t0)) > 350) {
                   launchPart09WideWorker(false);
