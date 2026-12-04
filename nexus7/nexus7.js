@@ -11549,14 +11549,15 @@
     return -1;
   }
 
-  function cloneContours(srcContours, numContours) {
+  function cloneContours(srcContours, numContours, useFloat) {
     var out = new Array(numContours);
+    var Ctor = useFloat ? Float64Array : Int32Array;
     for (var i = 0; i < numContours; i++) {
       var c = srcContours[i];
       out[i] = {
-        z: new Int32Array(c.z),
-        x: new Int32Array(c.x),
-        y: new Int32Array(c.y),
+        z: new Ctor(c.z),
+        x: new Ctor(c.x),
+        y: new Ctor(c.y),
         count: c.count,
       };
     }
@@ -11695,6 +11696,10 @@
       this.wideDirty = true;
       this.glActive = false;
       this.prevFrameIdx = 2;
+      this._stepVelX = this.velX;
+      this._stepVelY = this.velY;
+      this._stepVelZ = this.velZ;
+      this._stepSpeed = 1;
       this.glWallVerts = new Float32Array(2048 * 6 * 4);
       this.glFanVerts = new Float32Array(2048 * 4);
       this.glFanStarts = new Int32Array(256);
@@ -11845,7 +11850,7 @@
       this.prevFrameIdx = 2;
       this.slots = [];
       for (var si = 0; si < MAX_SLOTS; si++) {
-        this.slots.push({ contours: [], numContours: 0, timer: 0 });
+        this.slots.push({ contours: [], numContours: 0, timer: 0, spawnedNext: false });
       }
       this.head = 0;
       this.tail = 1;
@@ -11853,6 +11858,10 @@
       this.slots[0].timer = 1;
       this.textPos = 0;
       this.finished = false;
+      this._stepVelX = this.velX;
+      this._stepVelY = this.velY;
+      this._stepVelZ = this.velZ;
+      this._stepSpeed = 1;
       this.mask.fill(0);
       this.fb96.fill(0);
       if (this.wideMask) this.wideMask.fill(0);
@@ -11969,11 +11978,22 @@
       this.prevFrameIdx = this.frameIdx;
       this.frameIdx = (this.frameIdx + 1) & (NUM_FRAMES - 1);
 
-      // 2. Step all active 3D characters & spawn/retire
+      // 2. Step all active 3D characters & spawn/retire (width-compensated scroll speed in widescreen
+      //    so longer diagonal travel finishes clearing the screen cleanly before Flying 3D Triangle)
       var activeWideW = this.wideLoW > 320 ? this.wideLoW : (this.wideEnabled ? 424 : 0);
-      var extraHalf = activeWideW > 320 ? ((activeWideW - 320) >>> 1) : 0;
-      var spawnBack = extraHalf > 0 ? Math.ceil(extraHalf * 0.36) : 0;
-      var retireTimer = extraHalf > 0 ? -(65 + spawnBack + Math.ceil(extraHalf * 0.28)) : -65;
+      var extraHalf = activeWideW > 320 ? (activeWideW - 320) * 0.5 : 0;
+      var spawnBackDist = extraHalf > 0 ? Math.ceil(extraHalf * 0.25 + extraHalf * extraHalf * 0.00055) : 0;
+      var leftExtraDist = extraHalf > 0 ? Math.ceil(extraHalf * 0.14) : 0;
+      var speedScale = extraHalf > 0 ? ((1618 + spawnBackDist + leftExtraDist) / 1630) : 1.0;
+      var vx = this.velX * speedScale;
+      var vy = this.velY * speedScale;
+      var vz = this.velZ * speedScale;
+      this._stepVelX = vx;
+      this._stepVelY = vy;
+      this._stepVelZ = vz;
+      this._stepSpeed = speedScale;
+
+      var retireTimer = extraHalf > 0 ? -(65 + spawnBackDist + leftExtraDist) : -65;
 
       var slotIdx = this.head;
       while (slotIdx !== this.tail) {
@@ -11981,51 +12001,59 @@
         for (var ci = 0; ci < slot.numContours; ci++) {
           var c = slot.contours[ci];
           for (var pi = 0; pi < c.count; pi++) {
-            c.z[pi] += this.velZ;
-            c.x[pi] += this.velX;
-            c.y[pi] += this.velY;
+            c.z[pi] += vz;
+            c.x[pi] += vx;
+            c.y[pi] += vy;
           }
         }
 
-        slot.timer--;
-        if (slot.timer === 0) {
-          var nextSlot = this.tail;
-          if (this.textPos < this.scrolltext.length) {
-            var ch = this.scrolltext[this.textPos++];
-            var gi = charToGlyph(ch);
-            if (gi >= 0) {
-              var g = this.glyphs[gi];
-              var contours = cloneContours(g.contours, g.numContours);
-              if (spawnBack > 0) {
-                var bx = this.velX * spawnBack;
-                var by = this.velY * spawnBack;
-                var bz = this.velZ * spawnBack;
-                for (var ci = 0; ci < g.numContours; ci++) {
-                  var c = contours[ci];
-                  for (var pi = 0; pi < c.count; pi++) {
-                    c.x[pi] -= bx;
-                    c.y[pi] -= by;
-                    c.z[pi] -= bz;
+        slot.timer -= speedScale;
+        if (slot.timer <= 0 && !slot.spawnedNext) {
+          var carryFrac = -slot.timer;
+          slot.spawnedNext = true;
+          {
+            var nextSlot = this.tail;
+            if (this.textPos < this.scrolltext.length) {
+              var ch = this.scrolltext[this.textPos++];
+              var gi = charToGlyph(ch);
+              if (gi >= 0) {
+                var g = this.glyphs[gi];
+                var contours = cloneContours(g.contours, g.numContours, speedScale > 1.0);
+                var shiftDist = spawnBackDist - carryFrac;
+                if (shiftDist !== 0) {
+                  var bx = this.velX * shiftDist;
+                  var by = this.velY * shiftDist;
+                  var bz = this.velZ * shiftDist;
+                  for (var ci = 0; ci < g.numContours; ci++) {
+                    var c = contours[ci];
+                    for (var pi = 0; pi < c.count; pi++) {
+                      c.x[pi] -= bx;
+                      c.y[pi] -= by;
+                      c.z[pi] -= bz;
+                    }
                   }
                 }
+                this.slots[nextSlot] = {
+                  contours: contours,
+                  numContours: g.numContours,
+                  timer: g.widthVbls - carryFrac,
+                  spawnedNext: false,
+                };
+              } else {
+                this.slots[nextSlot] = { contours: [], numContours: 0, timer: 11 - carryFrac, spawnedNext: false };
               }
-              this.slots[nextSlot] = {
-                contours: contours,
-                numContours: g.numContours,
-                timer: g.widthVbls,
-              };
             } else {
-              this.slots[nextSlot] = { contours: [], numContours: 0, timer: 11 };
+              this.finished = true;
+              this.textPos = 0;
+              // Clean black trailing breath after "liar!" exits off left before restarting loop
+              var gapTicks = activeWideW > 320 ? Math.round((100 + spawnBackDist + leftExtraDist) * speedScale) : 11;
+              this.slots[nextSlot] = { contours: [], numContours: 0, timer: gapTicks - carryFrac, spawnedNext: false };
             }
-          } else {
-            this.finished = true;
-            this.textPos = 0;
-            this.slots[nextSlot] = { contours: [], numContours: 0, timer: 11 };
+            this.tail = (this.tail + 1) & (MAX_SLOTS - 1);
           }
-          this.tail = (this.tail + 1) & (MAX_SLOTS - 1);
         }
 
-        if (slot.timer <= retireTimer) {
+        if (slot.timer <= retireTimer && slot.spawnedNext) {
           this.head = (this.head + 1) & (MAX_SLOTS - 1);
         }
 
@@ -12074,9 +12102,9 @@
       }
 
       var back = a > 0 ? (1 - a) : 0;
-      var ox = this.velX * back;
-      var oy = this.velY * back;
-      var oz = this.velZ * back;
+      var ox = this._stepVelX * back;
+      var oy = this._stepVelY * back;
+      var oz = this._stepVelZ * back;
       var halfW = loW * 0.5;
 
       var sxArr = this._glSx;
@@ -12160,9 +12188,9 @@
       var fxOff = this.wFxOff;
       var fyOff = this.wFyOff;
       var back = (alpha > 0 && alpha < 1 && this.vbl > 4) ? (1 - alpha) : 0;
-      var ox = back > 0 ? Math.round(this.velX * back) : 0;
-      var oy = back > 0 ? Math.round(this.velY * back) : 0;
-      var oz = back > 0 ? Math.round(this.velZ * back) : 0;
+      var ox = back > 0 ? Math.round(this._stepVelX * back) : 0;
+      var oy = back > 0 ? Math.round(this._stepVelY * back) : 0;
+      var oz = back > 0 ? Math.round(this._stepVelZ * back) : 0;
       var mask = this.wideMask;
       mask.fill(0);
       var sx = this.sxScratch;
@@ -12221,9 +12249,9 @@
       this.dirty = false;
       // 3. Project & XOR-fill all active 3D contours onto 352×96 bitplane 5
       var back = (alpha > 0 && alpha < 1 && this.vbl > 4) ? (1 - alpha) : 0;
-      var ox = back > 0 ? Math.round(this.velX * back) : 0;
-      var oy = back > 0 ? Math.round(this.velY * back) : 0;
-      var oz = back > 0 ? Math.round(this.velZ * back) : 0;
+      var ox = back > 0 ? Math.round(this._stepVelX * back) : 0;
+      var oy = back > 0 ? Math.round(this._stepVelY * back) : 0;
+      var oz = back > 0 ? Math.round(this._stepVelZ * back) : 0;
       this.mask.fill(0);
       var sx = this.sxScratch;
       var sy = this.syScratch;
@@ -14399,22 +14427,22 @@
             if (self._wNextTickMs === 0) {
               self._wPllSmoothMs = pNow;
               self._wPllLastPerfMs = pNow;
-              self._wNextTickMs = pNow + 14.0;
+              self._wNextTickMs = pNow + 28.0;
             }
             for (var i = 0; i < list.length; i++) {
               self._wVblTimeline.push({ timeMs: self._wNextTickMs, sw: list[i] });
               self._wNextTickMs += 20.0;
             }
-            var targetEnd = pNow + 14.0 + list.length * 20.0;
-            var drift = (pNow + 14.0) - (self._wNextTickMs - list.length * 20.0);
+            var drift = (pNow + 28.0) - (self._wNextTickMs - 20.0);
             if (drift > 90 || drift < -90) {
               // Re-anchor cleanly only after major tab suspension / OS audio reset
-              var base = pNow + 14.0;
+              var base = pNow + 28.0;
               var rem = self._wVblTimeline.length;
+              var firstMs = base - (rem > 0 ? (rem - 1) * 20.0 : 0);
               for (var k = 0; k < rem; k++) {
-                self._wVblTimeline[k].timeMs = base + k * 20.0;
+                self._wVblTimeline[k].timeMs = firstMs + k * 20.0;
               }
-              self._wNextTickMs = base + rem * 20.0;
+              self._wNextTickMs = firstMs + rem * 20.0;
               self._wPllSmoothMs = pNow;
             } else {
               self._wNextTickMs += drift * 0.02;
@@ -14627,21 +14655,27 @@
    * phase-locked to `AudioContext.currentTime`), eliminating sawtooth ALSA quantum jitter on
    * Smart TVs (e.g. 42.67 ms steps at 60 Hz) while staying sample-locked across the full demo.
    */
-  WebAudioDriver.prototype.pollVbls = function () {
+  WebAudioDriver.prototype.pollVbls = function (frameNowMs) {
       if (!this.ctx || this.paused) return;
+      var realNow = perfNowMs();
+      // Lock frame intervals to the hardware compositor VSync timestamp (`rafTs`) when on the
+      // `performance.now()` timebase, eliminating rAF JS wakeup jitter for glassy sub-VBL panning.
+      var pNow = (typeof frameNowMs === 'number' && frameNowMs > 0 && Math.abs(realNow - frameNowMs) < 120)
+        ? frameNowMs
+        : realNow;
       if (this.mode === 'worklet') {
         if (this._wPllSmoothMs === 0) return;
-        var wpNow = perfNowMs();
+        var wpNow = pNow < this._wPllLastPerfMs ? this._wPllLastPerfMs : pNow;
         var wDtMs = wpNow - this._wPllLastPerfMs;
         if (wDtMs < 0) wDtMs = 0;
         else if (wDtMs > 100) wDtMs = 100;
         this._wPllLastPerfMs = wpNow;
         var wSmooth = this._wPllSmoothMs + wDtMs;
         var lead = this._wNextTickMs - wSmooth;
-        if (lead > 48) {
-          wSmooth += Math.min(1.5, (lead - 24) * 0.05);
-        } else if (lead < 2 && this._wVblTimeline.length === 0) {
-          wSmooth = Math.max(this._wPllSmoothMs, this._wNextTickMs - 2);
+        if (lead > 64) {
+          wSmooth += Math.min(0.6, (lead - 44) * 0.03);
+        } else if (lead < 4 && this._wVblTimeline.length === 0) {
+          wSmooth = Math.max(this._wPllSmoothMs, this._wNextTickMs - 4);
         }
         this._wPllSmoothMs = wSmooth;
 
@@ -14663,7 +14697,7 @@
       }
       if (this.mode !== 'buffer') return;
       var rawNow = this.ctx.currentTime;
-      var pNow = perfNowMs();
+      if (pNow < this._pllLastPerfMs) pNow = this._pllLastPerfMs;
       var stepped = rawNow !== this._lastRawCtxTime;
       if (stepped) {
         this._lastRawCtxTime = rawNow;
@@ -16451,7 +16485,7 @@
         return true;
       }
 
-      function renderLoop() {
+      function renderLoop(rafTs) {
         rafId = _raf(renderLoop);
         if (!started || engine.paused) return;
 
@@ -16515,8 +16549,8 @@
           }
         }
 
-        // Flush hardware-clock-locked VBLs via PLL-smoothed AudioContext clock
-        audio.pollVbls();
+        // Flush hardware-clock-locked VBLs via PLL-smoothed AudioContext clock synced to rAF VSync
+        audio.pollVbls(rafTs);
 
         if (vblQueue.length > 32) {
           vblQueue.splice(0, vblQueue.length - 8);
