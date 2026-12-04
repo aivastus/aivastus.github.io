@@ -15553,6 +15553,43 @@
     };
 
 
+  /**
+   * Smoothly ramps gain down on iOS background/lock/pagehide so CoreAudio never
+   * tears down a live bass drone mid-waveform (eliminating the metallic power-down "ping"),
+   * and fades back in cleanly when returning to the foreground.
+   */
+  WebAudioDriver.prototype.setBackgroundFade = function (hidden) {
+      if (!this.ctx || !this.gainNode) return;
+      var g = this.gainNode.gain;
+      var now = this.ctx.currentTime || 0;
+      try {
+        if (typeof g.cancelScheduledValues === 'function') g.cancelScheduledValues(now);
+        if (hidden) {
+          if (typeof g.setValueAtTime === 'function' && typeof g.linearRampToValueAtTime === 'function') {
+            g.setValueAtTime(g.value, now);
+            g.linearRampToValueAtTime(0.0, now + 0.012);
+          } else {
+            g.value = 0.0;
+          }
+        } else {
+          if (this.ctx.state === 'suspended' && !this.paused && typeof this.ctx.resume === 'function') {
+            var rp = this.ctx.resume();
+            if (rp && typeof rp.catch === 'function') rp.catch(function () {});
+          }
+          var target = this.muted ? 0.0 : 1.0;
+          if (typeof g.setValueAtTime === 'function' && typeof g.linearRampToValueAtTime === 'function') {
+            g.setValueAtTime(g.value, now);
+            g.linearRampToValueAtTime(target, now + 0.025);
+          } else {
+            g.value = target;
+          }
+        }
+      } catch (_) {
+        g.value = (hidden || this.muted) ? 0.0 : 1.0;
+      }
+    };
+
+
   WebAudioDriver.prototype.dispose = function () {
       if (this._schedTimer) {
         clearInterval(this._schedTimer);
@@ -16971,10 +17008,16 @@
 
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') {
+          if (isIosDevice() && typeof audio.setBackgroundFade === 'function') {
+            audio.setBackgroundFade(true);
+          }
           if (endWakeDisabled && !endYearActivated && (Date.now() - endStageEnteredWallMs) >= END_EASTEREGG_MIN_MS) {
             activateEndYearEasterEgg('visibility-hidden');
           }
         } else if (document.visibilityState === 'visible') {
+          if (isIosDevice() && typeof audio.setBackgroundFade === 'function') {
+            audio.setBackgroundFade(false);
+          }
           if ((starting || started) && !engine.paused && !endWakeDisabled) {
             requestWakeLock();
           }
@@ -16982,6 +17025,9 @@
       });
 
       window.addEventListener('pagehide', function () {
+        if (typeof audio.setBackgroundFade === 'function') {
+          audio.setBackgroundFade(true);
+        }
         if (endWakeDisabled && !endYearActivated && (Date.now() - endStageEnteredWallMs) >= END_EASTEREGG_MIN_MS) {
           activateEndYearEasterEgg('pagehide');
         }
