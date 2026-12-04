@@ -3614,7 +3614,7 @@
       this.axisY = this.axisRing[rdIdx][1];
       this.axisZ = this.axisRing[rdIdx][2];
 
-      if (!this.hasPrevSphere) {
+      if (!this.hasPrevSphere || Math.abs(this.dispY - oldDispY) > 64) {
         this.prevDispX = this.dispX;
         this.prevWideDispX = this.wideDispX;
         this.prevDispY = this.dispY;
@@ -3716,7 +3716,7 @@
 
 
   Part04Sphere.prototype.render = function (outFb, width, height, alpha = 0) {
-      var a = (alpha > 0 && alpha < 1 && this.hasPrevSphere) ? alpha : 0;
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevSphere && Math.abs(this.dispY - this.prevDispY) <= 64) ? alpha : 0;
       var curDispY = a > 0 ? Math.round(this.prevDispY + (this.dispY - this.prevDispY) * a) : this.dispY;
       var curAxisX = a > 0 ? Math.round(this.prevAxisX + (this.axisX - this.prevAxisX) * a) : this.axisX;
       var curAxisY = a > 0 ? Math.round(this.prevAxisY + (this.axisY - this.prevAxisY) * a) : this.axisY;
