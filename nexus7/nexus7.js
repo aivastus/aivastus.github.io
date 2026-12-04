@@ -16195,7 +16195,7 @@
       if (targetHiresW && targetHiresW >= 656) {
         wideHiresW = targetHiresW;
       }
-      if (targetAr && targetAr >= 1.4) {
+      if (targetAr && targetAr >= 1.34) {
         wideAr = targetAr;
       }
       if (stage) {
@@ -16313,7 +16313,7 @@
         var ar = inVideoFs
           ? (scrShort > 0 ? (scrLong / scrShort) : 0)
           : (vh > 0 ? (vw / vh) : 0);
-        if (ar < 1.42) return null;
+        if (ar < 1.35) return null;
         var clampedAr = Math.min(3.2, ar);
         var hiresW = Math.round((480 * clampedAr) / 16) * 16;
         if (hiresW < 656) hiresW = 656;
