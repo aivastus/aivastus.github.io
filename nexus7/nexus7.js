@@ -1377,6 +1377,9 @@
       effect: 0,
       param: 0,
       active: false,
+      lastOut: 0,
+      rampDelta: 0,
+      rampRem: 0,
     };
   }
 
@@ -1399,6 +1402,7 @@
 
       this.sampleRate = sampleRate;
       this.samplesPerTick = Math.round(sampleRate / PAL_VBL_HZ);
+      this.declick = false;
 
       this.songLen = modBytes[950];
       this.orderList = modBytes.subarray(952, 1080);
@@ -1633,6 +1637,10 @@
           if (isTonePorta) {
             ch.targetPeriod = period;
           } else {
+            if (this.declick && ch.lastOut !== 0) {
+              ch.rampDelta = ch.lastOut;
+              ch.rampRem = 32;
+            }
             ch.period = period;
             ch.vibPos = 0;
             var startByte = eff === 0x9 ? (ch.sampleOffsetMem << 8) : 0;
@@ -1658,9 +1666,15 @@
           case 0xB:
             this.nextSongPos = par;
             break;
-          case 0xC:
-            ch.volume = Math.min(64, par);
+          case 0xC: {
+            var newVol = Math.min(64, par);
+            if (this.declick && newVol === 0 && ch.lastOut !== 0) {
+              ch.rampDelta = ch.lastOut;
+              ch.rampRem = 32;
+            }
+            ch.volume = newVol;
             break;
+          }
           case 0xE: {
             var sub = par >>> 4;
             var val = par & 0x0F;
@@ -1727,6 +1741,10 @@
             var sub = ch.param >>> 4;
             var val = ch.param & 0x0F;
             if (sub === 0x9 && val > 0 && (this.tick % val) === 0) {
+              if (this.declick && ch.lastOut !== 0) {
+                ch.rampDelta = ch.lastOut;
+                ch.rampRem = 32;
+              }
               ch.pos = 0.0;
               ch.active =
                 ch.sampleIdx >= 1 &&
@@ -1749,41 +1767,70 @@
 
         for (var chIdx = 0; chIdx < 4; chIdx++) {
           var ch = this.channels[chIdx];
-          if (!ch.active || ch.sampleIdx === 0 || ch.step === 0.0) continue;
+          var sampleVal = 0;
+          var hasAudio = false;
+          if (ch.active && ch.sampleIdx !== 0 && ch.step !== 0.0) {
+            var smp = this.samples[ch.sampleIdx - 1];
+            var data = smp.data;
+            var endLimit = smp.hasLoop ? smp.loopStart + smp.loopLen : data.length;
+            var idx = ch.pos | 0;
+            if (idx >= data.length) {
+              ch.active = false;
+              if (this.declick && ch.lastOut !== 0) {
+                ch.rampDelta = ch.lastOut;
+                ch.rampRem = 32;
+              }
+            } else {
+              // 4-tap Catmull-Rom cubic spline interpolation
+              var iM1;
+              if (idx > 0) {
+                iM1 = (smp.hasLoop && idx === smp.loopStart) ? endLimit - 1 : idx - 1;
+              } else if (smp.hasLoop && smp.loopStart === 0) {
+                iM1 = endLimit - 1;
+              } else {
+                iM1 = 0;
+              }
+              var iP1 = (idx + 1 < endLimit) ? idx + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
+              var iP2 = (iP1 + 1 < endLimit) ? iP1 + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
 
-          var smp = this.samples[ch.sampleIdx - 1];
-          var data = smp.data;
-          var endLimit = smp.hasLoop ? smp.loopStart + smp.loopLen : data.length;
-          var idx = ch.pos | 0;
-          if (idx >= data.length) {
-            ch.active = false;
-            continue;
+              var ym1 = data[iM1];
+              var y0 = data[idx];
+              var y1 = data[iP1];
+              var y2 = data[iP2];
+              var t = ch.pos - idx;
+
+              var c0 = y0;
+              var c1 = 0.5 * (y1 - ym1);
+              var c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+              var c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
+              var interp = ((c3 * t + c2) * t + c1) * t + c0;
+              sampleVal = (interp * ch.volume) | 0;
+              hasAudio = true;
+
+              ch.pos += ch.step;
+              if (smp.hasLoop) {
+                if (ch.pos >= endLimit) {
+                  var overshoot = ch.pos - endLimit;
+                  ch.pos = smp.loopStart + (overshoot % smp.loopLen);
+                }
+              } else if (ch.pos >= data.length) {
+                ch.active = false;
+                if (this.declick && sampleVal !== 0) {
+                  ch.rampDelta = sampleVal;
+                  ch.rampRem = 32;
+                }
+              }
+            }
           }
-
-          // 4-tap Catmull-Rom cubic spline interpolation
-          var iM1;
-          if (idx > 0) {
-            iM1 = (smp.hasLoop && idx === smp.loopStart) ? endLimit - 1 : idx - 1;
-          } else if (smp.hasLoop && smp.loopStart === 0) {
-            iM1 = endLimit - 1;
-          } else {
-            iM1 = 0;
+          if (this.declick) {
+            if (ch.rampRem > 0) {
+              sampleVal += (ch.rampDelta * ch.rampRem) >> 5;
+              ch.rampRem--;
+              hasAudio = true;
+            }
+            ch.lastOut = hasAudio ? sampleVal : 0;
           }
-          var iP1 = (idx + 1 < endLimit) ? idx + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
-          var iP2 = (iP1 + 1 < endLimit) ? iP1 + 1 : (smp.hasLoop ? smp.loopStart : endLimit - 1);
-
-          var ym1 = data[iM1];
-          var y0 = data[idx];
-          var y1 = data[iP1];
-          var y2 = data[iP2];
-          var t = ch.pos - idx;
-
-          var c0 = y0;
-          var c1 = 0.5 * (y1 - ym1);
-          var c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
-          var c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
-          var interp = ((c3 * t + c2) * t + c1) * t + c0;
-          var sampleVal = (interp * ch.volume) | 0;
+          if (!hasAudio) continue;
 
           // Amiga Paula LRRL stereo layout with 25% stereo crossfeed
           if (chIdx === 0 || chIdx === 3) {
@@ -1792,16 +1839,6 @@
           } else {
             right += (sampleVal * 3) >> 2;
             left += sampleVal >> 2;
-          }
-
-          ch.pos += ch.step;
-          if (smp.hasLoop) {
-            if (ch.pos >= endLimit) {
-              var overshoot = ch.pos - endLimit;
-              ch.pos = smp.loopStart + (overshoot % smp.loopLen);
-            }
-          } else if (ch.pos >= data.length) {
-            ch.active = false;
           }
         }
 
@@ -1878,6 +1915,7 @@
       '  if (!msg) return;',
       "  if (msg.type === 'init') {",
       '    player = new ModPlayer(new Uint8Array(msg.modBuffer), msg.sampleRate);',
+      '    player.declick = true;',
       '    curGen = msg.gen | 0;',
       "    if (typeof msg.pos === 'number') player.seek(msg.pos, msg.row || 0);",
       '    if (msg.skipVbls > 0) {',
@@ -1926,6 +1964,7 @@
       '      if (!msg) return;',
       "      if (msg.type === 'init') {",
       '        self.player = new ModPlayer(new Uint8Array(msg.modBuffer), sampleRate);',
+      '        self.player.declick = true;',
       "        if (typeof msg.pos === 'number') self.player.seek(msg.pos, msg.row || 0);",
       '        self.paused = !!msg.paused;',
       "        self.port.postMessage({ type: 'ready', syncWord: self.player.syncWord() });",
@@ -15025,6 +15064,7 @@
   WebAudioDriver.prototype._initBufferScheduler = function (pos, row, delaySec) {
       var self = this;
       var player = new ModPlayer(this.modBytes, this.ctx.sampleRate);
+      player.declick = true;
       player.seek(pos, row);
       this.fallbackPlayer = player;
       this._clearScheduledBuffers();
