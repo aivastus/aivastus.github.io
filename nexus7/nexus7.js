@@ -2106,8 +2106,13 @@
       this.textOverlay = new Uint8Array(SRC_W * SRC_H);
       this.textDirtyMinY = SRC_H;
       this.textDirtyMaxY = -1;
+      this.textDirtyMinX = SRC_W;
+      this.textDirtyMaxX = -1;
       this.palette64 = new Uint32Array(64);
       this.lineRgb = new Uint32Array(SRC_W);
+      // 16-frame chunky & dstW-resampled caches populated lazily on first display of each slot.
+      this.chunkySlots = new Array(16);
+      this.resampSlots = new Array(16);
 
       // Pre-unpack 39 glyphs' 32×38 2bpp bitplane masks once at init so moving-letter
       // frames never call `readU32BE` or test empty rows/pixels in the hot loop.
@@ -2123,8 +2128,6 @@
 
       this.wordLetters = [];
       this._sampleW = 0;
-      this._sampleByte = null;
-      this._sampleShift = null;
       this._sampleSx = null;
       this._initCreditsScatter();
       this.reset();
@@ -2138,6 +2141,8 @@
       this.textOverlay.fill(0);
       this.textDirtyMinY = SRC_H;
       this.textDirtyMaxY = -1;
+      this.textDirtyMinX = SRC_W;
+      this.textDirtyMaxX = -1;
       this.stream0Pos = 0;
       this.stream1Pos = DLTA_STREAM1_OFFSET;
       this.vblTick = 0;
@@ -2277,6 +2282,8 @@
         this.textOverlay.fill(0, this.textDirtyMinY * SRC_W, (this.textDirtyMaxY + 1) * SRC_W);
         this.textDirtyMinY = SRC_H;
         this.textDirtyMaxY = -1;
+        this.textDirtyMinX = SRC_W;
+        this.textDirtyMaxX = -1;
       }
     };
 
@@ -2319,8 +2326,12 @@
       var gBase = glyphIdx * FONT_H;
       var overlay = this.textOverlay;
 
+      var x0 = dstX + gxStart;
+      var x1 = dstX + gxEnd - 1;
       var y0 = dstY + gyStart;
       var y1 = dstY + gyEnd - 1;
+      if (x0 < this.textDirtyMinX) this.textDirtyMinX = x0;
+      if (x1 > this.textDirtyMaxX) this.textDirtyMaxX = x1;
       if (y0 < this.textDirtyMinY) this.textDirtyMinY = y0;
       if (y1 > this.textDirtyMaxY) this.textDirtyMaxY = y1;
 
@@ -2368,6 +2379,69 @@
     };
 
 
+  Part01Intro.prototype._unpackSlot = function (slot) {
+      var chunky = new Uint8Array(SRC_W * SRC_H);
+      var front = this.bgBufs[this.frontIdx];
+      for (var sy = 0; sy < SRC_H; sy++) {
+        var half0Row = sy * INTERLEAVED_STRIDE;
+        var half0P1 = half0Row + ROW_BYTES;
+        var half1Row = HALF_BUF_BYTES + half0Row;
+        var half1P3 = half1Row + ROW_BYTES;
+        var outRow = sy * SRC_W;
+        for (var bx = 0; bx < ROW_BYTES; bx++) {
+          var b0 = front[half0Row + bx];
+          var b1 = front[half0P1 + bx];
+          var b2 = front[half1Row + bx];
+          var b3 = front[half1P3 + bx];
+          if ((b0 | b1 | b2 | b3) === 0) continue;
+          var xBase = outRow + (bx << 3);
+          chunky[xBase] = ((b0 >>> 7) & 1) | (((b1 >>> 7) & 1) << 1) | (((b2 >>> 7) & 1) << 2) | (((b3 >>> 7) & 1) << 3);
+          chunky[xBase + 1] = ((b0 >>> 6) & 1) | (((b1 >>> 6) & 1) << 1) | (((b2 >>> 6) & 1) << 2) | (((b3 >>> 6) & 1) << 3);
+          chunky[xBase + 2] = ((b0 >>> 5) & 1) | (((b1 >>> 5) & 1) << 1) | (((b2 >>> 5) & 1) << 2) | (((b3 >>> 5) & 1) << 3);
+          chunky[xBase + 3] = ((b0 >>> 4) & 1) | (((b1 >>> 4) & 1) << 1) | (((b2 >>> 4) & 1) << 2) | (((b3 >>> 4) & 1) << 3);
+          chunky[xBase + 4] = ((b0 >>> 3) & 1) | (((b1 >>> 3) & 1) << 1) | (((b2 >>> 3) & 1) << 2) | (((b3 >>> 3) & 1) << 3);
+          chunky[xBase + 5] = ((b0 >>> 2) & 1) | (((b1 >>> 2) & 1) << 1) | (((b2 >>> 2) & 1) << 2) | (((b3 >>> 2) & 1) << 3);
+          chunky[xBase + 6] = ((b0 >>> 1) & 1) | (((b1 >>> 1) & 1) << 1) | (((b2 >>> 1) & 1) << 2) | (((b3 >>> 1) & 1) << 3);
+          chunky[xBase + 7] = (b0 & 1) | ((b1 & 1) << 1) | ((b2 & 1) << 2) | ((b3 & 1) << 3);
+        }
+      }
+      this.chunkySlots[slot] = chunky;
+      return chunky;
+    };
+
+
+  Part01Intro.prototype._getResampledSlot = function (slot, dstW) {
+      if (this._sampleW !== dstW) {
+        this._sampleW = dstW;
+        this.resampSlots = new Array(16);
+        var xArr = new Int16Array(dstW);
+        var stepFp = ((SRC_W << 16) / (dstW || 1)) >>> 0;
+        var sxFp = 0;
+        for (var dx = 0; dx < dstW; dx++) {
+          xArr[dx] = sxFp >>> 16;
+          sxFp = (sxFp + stepFp) >>> 0;
+        }
+        this._sampleSx = xArr;
+      }
+      var resamp = this.resampSlots[slot];
+      if (!resamp) {
+        var chunky = this.chunkySlots[slot];
+        if (!chunky) chunky = this._unpackSlot(slot);
+        resamp = new Uint8Array(dstW * SRC_H);
+        var sxArr = this._sampleSx;
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var sBase = sy * SRC_W;
+          var dBase = sy * dstW;
+          for (var dx = 0; dx < dstW; dx++) {
+            resamp[dBase + dx] = chunky[sBase + sxArr[dx]];
+          }
+        }
+        this.resampSlots[slot] = resamp;
+      }
+      return resamp;
+    };
+
+
   /**
    * Renders the active 704×136 cinemascope frame into an ABGR32 framebuffer.
    * @param {Uint32Array} outFb
@@ -2391,38 +2465,19 @@
         outFb.fill(BLACK_ABGR, botStart, width * height);
       }
 
-      var front = this.bgBufs[this.frontIdx];
+      var slot = (this.vblTick >>> 1) & 15;
+      var resampBuf = this._getResampledSlot(slot, dstW);
       var pal = this.palette64;
       var overlay = this.textOverlay;
-      var hasText = this.textDirtyMinY <= this.textDirtyMaxY;
+      var hasText = this.textDirtyMinY <= this.textDirtyMaxY && this.textDirtyMinX <= this.textDirtyMaxX;
       var txtMinY = this.textDirtyMinY;
       var txtMaxY = this.textDirtyMaxY;
+      var sampleSx = this._sampleSx;
+      var dx0 = hasText ? Math.max(0, (((this.textDirtyMinX * dstW) / SRC_W) | 0) - 1) : 0;
+      var dx1 = hasText ? Math.min(dstW - 1, ((((this.textDirtyMaxX + 1) * dstW) / SRC_W) | 0) + 1) : -1;
       var cachedSy = -1;
 
-      // Precompute exact fixed-point horizontal sampling LUT per output width:
-      // unpacks ONLY the `dstW` sampled bitplane pixels (320 instead of 704 on iPad 2!)
-      // directly into `outFb` with zero intermediate `lineRgb` buffer.
-      if (this._sampleW !== dstW) {
-        this._sampleW = dstW;
-        var bArr = new Int16Array(dstW);
-        var sArr = new Uint8Array(dstW);
-        var xArr = new Int16Array(dstW);
-        var stepFp = ((SRC_W << 16) / (dstW || 1)) >>> 0;
-        var sxFp = 0;
-        for (var dx = 0; dx < dstW; dx++) {
-          var sx = sxFp >>> 16;
-          bArr[dx] = sx >>> 3;
-          sArr[dx] = 7 - (sx & 7);
-          xArr[dx] = sx;
-          sxFp = (sxFp + stepFp) >>> 0;
-        }
-        this._sampleByte = bArr;
-        this._sampleShift = sArr;
-        this._sampleSx = xArr;
-      }
-      var sampleByte = this._sampleByte;
-      var sampleShift = this._sampleShift;
-      var sampleSx = this._sampleSx;
+
 
       for (var dy = 0; dy < dstH; dy++) {
         var sy = ((dy * SRC_H) / dstH) | 0;
@@ -2435,34 +2490,23 @@
         }
         cachedSy = sy;
 
-        var half0Row = sy * INTERLEAVED_STRIDE;
-        var half0P1 = half0Row + ROW_BYTES;
-        var half1Row = HALF_BUF_BYTES + half0Row;
-        var half1P3 = half1Row + ROW_BYTES;
+        var rBase = sy * dstW;
         var rowHasText = hasText && sy >= txtMinY && sy <= txtMaxY;
 
         if (rowHasText) {
+          for (var dx = 0; dx < dx0; dx++) {
+            outFb[dstBase + dx] = pal[resampBuf[rBase + dx]];
+          }
           var txtBase = sy * SRC_W;
-          for (var dx = 0; dx < dstW; dx++) {
-            var bx = sampleByte[dx];
-            var sh = sampleShift[dx];
-            var bgIdx =
-              ((front[half0Row + bx] >>> sh) & 1) |
-              (((front[half0P1 + bx] >>> sh) & 1) << 1) |
-              (((front[half1Row + bx] >>> sh) & 1) << 2) |
-              (((front[half1P3 + bx] >>> sh) & 1) << 3);
-            outFb[dstBase + dx] = pal[(overlay[txtBase + sampleSx[dx]] << 4) | bgIdx];
+          for (var dx = dx0; dx <= dx1; dx++) {
+            outFb[dstBase + dx] = pal[(overlay[txtBase + sampleSx[dx]] << 4) | resampBuf[rBase + dx]];
+          }
+          for (var dx = dx1 + 1; dx < dstW; dx++) {
+            outFb[dstBase + dx] = pal[resampBuf[rBase + dx]];
           }
         } else {
           for (var dx = 0; dx < dstW; dx++) {
-            var bx = sampleByte[dx];
-            var sh = sampleShift[dx];
-            var bgIdx =
-              ((front[half0Row + bx] >>> sh) & 1) |
-              (((front[half0P1 + bx] >>> sh) & 1) << 1) |
-              (((front[half1Row + bx] >>> sh) & 1) << 2) |
-              (((front[half1P3 + bx] >>> sh) & 1) << 3);
-            outFb[dstBase + dx] = pal[bgIdx];
+            outFb[dstBase + dx] = pal[resampBuf[rBase + dx]];
           }
         }
       }
@@ -7208,6 +7252,21 @@
     };
 
 
+  /**
+   * Populates `wideBaseR/G/B` from precomputed off-thread Worker buffers.
+   * @param {ArrayBuffer} rBuf
+   * @param {ArrayBuffer} gBuf
+   * @param {ArrayBuffer} bBuf
+   */
+  Part09Warper.prototype.setWideTexBuffers = function (rBuf, gBuf, bBuf) {
+      if (this.wideBaseR) return;
+      this.wideBaseR = new Uint8Array(rBuf);
+      this.wideBaseG = new Uint8Array(gBuf);
+      this.wideBaseB = new Uint8Array(bBuf);
+      this._wideBuilder = null;
+    };
+
+
   Part09Warper.prototype._ensureWideTex = function () {
       if (this.wideTexR) return;
       if (!this.wideBaseR) {
@@ -8229,9 +8288,43 @@
     while (!b.step()) {}
     return b.result();
   }
-    return { GRID_W: GRID_W, GRID_H: GRID_H, Part09Warper: Part09Warper };
+
+  /**
+   * Generates self-contained source code for an off-thread `Worker` that synthesizes
+   * Part 09's 768×768 extended skull texture without blocking main-thread animations.
+   * @returns {string}
+   */
+  function buildPart09WideWorkerCode() {
+    function workerReadU32LE(buf, off) {
+      return (buf[off] | (buf[off + 1] << 8) | (buf[off + 2] << 16) | (buf[off + 3] << 24)) >>> 0;
+    }
+    return [
+      "'use strict';",
+      'if (!Math.imul) { Math.imul = function (a, b) { return (((a & 0xffff) * b) + ((((a >>> 16) * b) & 0xffff) << 16)) | 0; }; }',
+      'var WIDE_TEX_W = ' + WIDE_TEX_W + ';',
+      'var readU32LE = ' + workerReadU32LE.toString() + ';',
+      isEdgeBgSample.toString(),
+      buildCleanEdgeProfile.toString(),
+      hash2Noise.toString(),
+      fbmNoise.toString(),
+      sampleHermitePts.toString(),
+      createSingleSkullWideBuilder.toString(),
+      'self.onmessage = function (ev) {',
+      '  var raw = new Uint8Array(ev.data);',
+      '  var b = createSingleSkullWideBuilder(raw);',
+      '  function tick() {',
+      '    if (!b.step()) { setTimeout(tick, 10); return; }',
+      '    var res = b.result();',
+      '    var rBuf = res[0].buffer, gBuf = res[1].buffer, bBuf = res[2].buffer;',
+      '    self.postMessage({ rBuf: rBuf, gBuf: gBuf, bBuf: bBuf }, [rBuf, gBuf, bBuf]);',
+      '  }',
+      '  tick();',
+      '};',
+    ].join('\n');
+  }
+    return { GRID_W: GRID_W, GRID_H: GRID_H, Part09Warper: Part09Warper, buildPart09WideWorkerCode: buildPart09WideWorkerCode };
   })();
-  var GRID_W = __mod12.GRID_W, GRID_H = __mod12.GRID_H, Part09Warper = __mod12.Part09Warper;
+  var GRID_W = __mod12.GRID_W, GRID_H = __mod12.GRID_H, Part09Warper = __mod12.Part09Warper, buildPart09WideWorkerCode = __mod12.buildPart09WideWorkerCode;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part10_flash.js
@@ -13952,6 +14045,7 @@
 
 
 
+
   var _G = typeof globalThis !== 'undefined'
     ? globalThis
     : (typeof window !== 'undefined' ? window : self);
@@ -15080,11 +15174,27 @@
           part4WarmedThisTitle = false;
         } else if (!part4WarmedThisTitle && engine.part3.fadeIn > 64 && engine.part3.fadeOut === 64) {
           part4WarmedThisTitle = true;
+          // Nexus 7 Title is completely static while held (~4.5 s); pre-warm heavy stages here
+          // so Opening Credits ("dr.jekyll" etc.) and Voxel run with zero background stalls.
           setTimeout(function () {
             if (started && !engine.paused && engine.prevStage === 'part3_title') {
               engine.preparePart4();
             }
           }, 50);
+          if (widescreen && typeof engine.prepareWideStep === 'function') {
+            setTimeout(function () {
+              if (started && !engine.paused && engine.prevStage === 'part3_title') engine.prepareWideStep(1);
+            }, 400);
+            setTimeout(function () {
+              if (started && !engine.paused && engine.prevStage === 'part3_title') engine.prepareWideStep(2);
+            }, 800);
+            setTimeout(function () {
+              if (started && !engine.paused && engine.prevStage === 'part3_title') {
+                engine.prepareWideStep(3);
+                if (engine.part9 && engine.part9.wideBaseR) engine.prepareWideStep(0);
+              }
+            }, 1200);
+          }
         }
 
         syncStageWakePolicy(false);
@@ -15232,27 +15342,55 @@
         // Start wake-lock / TV hardware-pipeline MP4 synchronously inside user gesture
         requestWakeLock();
 
+        var wideWarmStarted = false;
         function startBackgroundWideWarmup() {
-          var warmStep = 1;
-          function tickWarm() {
-            if (!started) return;
-            if (engine.paused) {
-              setTimeout(tickWarm, 500);
-              return;
-            }
-            if (widescreen && typeof engine.prepareWideStep === 'function') {
-              var done = engine.prepareWideStep(warmStep);
-              if (done) {
-                if (warmStep === 0) return;
-                warmStep = warmStep < 3 ? (warmStep + 1) : 0;
+          if (wideWarmStarted || !widescreen || typeof engine.prepareWideStep !== 'function') return;
+          wideWarmStarted = true;
+
+          function startSlicedFallback() {
+            function tickWarm() {
+              if (!started) return;
+              if (engine.paused) {
+                setTimeout(tickWarm, 500);
+                return;
               }
-            } else {
-              return;
+              if (engine.prepareWideStep(0)) return;
+              setTimeout(tickWarm, 250);
             }
-            setTimeout(tickWarm, 250);
+            setTimeout(tickWarm, 500);
           }
-          // Wait 15s into playback so TV audio, Worker prefill, & Part 01 opening run with zero contention
-          setTimeout(tickWarm, 15000);
+
+          // Wait 12s into playback (past TV opening audio prefill & first Part 01 frames), then
+          // synthesize Part 09's 768×768 texture off-thread in a Worker (0 ms main-thread jank!).
+          setTimeout(function () {
+            if (!started || !widescreen || (engine.part9 && engine.part9.wideBaseR)) return;
+            if (typeof Worker === 'function' && typeof Blob === 'function' &&
+                typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' &&
+                engine.part9 && engine.part9.texRaw) {
+              try {
+                var code = buildPart09WideWorkerCode();
+                var blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+                var worker = new Worker(blobUrl);
+                worker.onmessage = function (ev) {
+                  var d = ev.data;
+                  if (d && d.rBuf && d.gBuf && d.bBuf && engine.part9) {
+                    engine.part9.setWideTexBuffers(d.rBuf, d.gBuf, d.bBuf);
+                  }
+                  try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                  worker.terminate();
+                };
+                worker.onerror = function () {
+                  try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                  worker.terminate();
+                  startSlicedFallback();
+                };
+                var copyBuf = new Uint8Array(engine.part9.texRaw).buffer;
+                worker.postMessage(copyBuf, [copyBuf]);
+                return;
+              } catch (_) {}
+            }
+            startSlicedFallback();
+          }, 12000);
         }
 
         audioInitPromise.then(function () {
