@@ -12309,13 +12309,6 @@
 
         if (this.flatAllSpawned && this.head === this.tail) {
           this.scrollExited = true;
-          this.flatIdlePause++;
-          if (this.flatIdlePause > 120) {
-            this.textPos = 0;
-            this.flatNextX = activeWideW + 8;
-            this.flatAllSpawned = false;
-            this.flatIdlePause = 0;
-          }
         }
 
         this.dirty = true;
@@ -12375,7 +12368,6 @@
           } else {
             this.finished = true;
             this.scrollExited = true;
-            this.textPos = 0;
             this.slots[nextSlot] = {
               contours: [],
               numContours: 0,
