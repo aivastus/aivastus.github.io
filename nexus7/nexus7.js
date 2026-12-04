@@ -17034,6 +17034,9 @@
       });
 
       window.addEventListener('blur', function () {
+        if (isIosDevice() && typeof audio.setBackgroundFade === 'function') {
+          audio.setBackgroundFade(true);
+        }
         var tNow = Date.now();
         if (
           endWakeDisabled &&
@@ -17042,6 +17045,12 @@
           (tNow - endLastUserActivityWallMs) >= 12000
         ) {
           activateEndYearEasterEgg('blur');
+        }
+      });
+
+      window.addEventListener('focus', function () {
+        if (isIosDevice() && typeof audio.setBackgroundFade === 'function') {
+          audio.setBackgroundFade(false);
         }
       });
 
