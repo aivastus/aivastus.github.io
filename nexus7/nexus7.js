@@ -2447,7 +2447,7 @@
    * or `null` when credits are inactive.
    * @param {number} [alpha=0]
    */
-  Part01Intro.prototype.getTextSprites = function (alpha = 0) {
+  Part01Intro.prototype.getTextSprites = function (alpha) { if (alpha === undefined) alpha = 0;
       if (this.vblTick < 0x190 || this.creditsDone || this.wordTick === 0) return null;
       var wt = this.wordTick;
       var prevWt = wt <= 1 ? 0 : wt - 1;
@@ -3227,7 +3227,7 @@
 
 
   /** Renders the active 640×256 PAL crop (`x = 64..703`) or 16:9 `848×256` (`424×256`) + logo. */
-  Part02Voxel.prototype.renderVoxel = function (outFb, width, height, alpha = 0) {
+  Part02Voxel.prototype.renderVoxel = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.hasPrevVoxel && !this.flashWhite) ? alpha : 0;
       var origCamX = this.camX;
       var origCamY = this.camY;
@@ -4017,7 +4017,7 @@
     };
 
 
-  Part04Sphere.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part04Sphere.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.hasPrevSphere && Math.abs(this.dispY - this.prevDispY) <= 64) ? alpha : 0;
       var curDispY = a > 0 ? Math.round(this.prevDispY + (this.dispY - this.prevDispY) * a) : this.dispY;
       var curAxisX = a > 0 ? Math.round(this.prevAxisX + (this.axisX - this.prevAxisX) * a) : this.axisX;
@@ -4368,7 +4368,7 @@
     };
 
 
-  Part05Gouraud.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part05Gouraud.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.hasPrevGouraud) ? alpha : 0;
       var pal = this.livePal;
       var curT = PULSE_CURVE[this.pulseIdx];
@@ -4879,7 +4879,7 @@
     };
 
 
-  Part06Crack.prototype._ensureWideBufs = function (loW, hires = false) {
+  Part06Crack.prototype._ensureWideBufs = function (loW, hires) { if (hires === undefined) hires = false;
       var maskW = hires ? (loW << 1) : loW;
       if (this.wideBufLoW === loW && this.wideMaskW === maskW && this.wideBgSlots) return;
       this.wideBufLoW = loW;
@@ -5257,7 +5257,7 @@
     };
 
 
-  Part06Crack.prototype._ensureMaskWide = function (loW, padLo, hires = false) {
+  Part06Crack.prototype._ensureMaskWide = function (loW, padLo, hires) { if (hires === undefined) hires = false;
       this._buildMaskWide(loW, padLo, hires, 0);
     };
 
@@ -5314,7 +5314,7 @@
     };
 
 
-  Part06Crack.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part06Crack.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.hasPrevCrack) ? alpha : 0;
       var curProg = a > 0
         ? (this.prevProgress + (this.progress - this.prevProgress) * a)
@@ -5779,7 +5779,7 @@
     };
 
 
-  Part07Beams.prototype._updateRotation = function (angX = this.angX, angY = this.angY, angZ = this.angZ) {
+  Part07Beams.prototype._updateRotation = function (angX, angY, angZ) { if (angX === undefined) angX = this.angX; if (angY === undefined) angY = this.angY; if (angZ === undefined) angZ = this.angZ;
       var a = (angX & 0xFFE) >>> 1;
       var b = (angY & 0xFFE) >>> 1;
       var c = (angZ & 0xFFE) >>> 1;
@@ -5846,7 +5846,7 @@
     };
 
 
-  Part07Beams.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part07Beams.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.hasPrevBeams) ? alpha : 0;
       var origDrawCx = this.drawCx;
       var origDrawWideCx = this.drawWideCx;
@@ -7131,7 +7131,7 @@
     };
 
 
-  Part08Void.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part08Void.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       if (this.inPhaseB) {
         this._renderPhaseB(outFb, width, height, alpha);
         return;
@@ -7275,7 +7275,7 @@
     };
 
 
-  Part08Void.prototype._renderPhaseB = function (outFb, width, height, alpha = 0) {
+  Part08Void.prototype._renderPhaseB = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var revealYMax = (this.pbHidden || this.pbRevealedLines === 0)
         ? 0
         : 56 + this.pbRevealedLines * 24;
@@ -7957,7 +7957,7 @@
     };
 
 
-  Part09Warper.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part09Warper.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       if (!this.displayOn) {
         outFb.fill(BLACK_ABGR, 0, width * height);
         return;
@@ -8119,7 +8119,7 @@
 
 
   /** Returns active HIRES 128×32 hardware sprite descriptor for GPU overlay compositing. */
-  Part09Warper.prototype.getHardwareSprite = function (alpha = 0) {
+  Part09Warper.prototype.getHardwareSprite = function (alpha) { if (alpha === undefined) alpha = 0;
       if (!this.displayOn || !this.sprVisible) return null;
       var baseHx = this._interpSprHx(alpha);
       var hx = this.wideEnabled ? (baseHx - 52) : baseHx;
@@ -10484,7 +10484,7 @@
    * smooth sub-pixel `(x, y)` bounce during Phase B (`14/18 Celtic Swirl Ball`), or `null` otherwise.
    * @param {number} [alpha=0]
    */
-  Part11Morph.prototype.getSphereSprite = function (alpha = 0) {
+  Part11Morph.prototype.getSphereSprite = function (alpha) { if (alpha === undefined) alpha = 0;
       if (!this.isSpherePhase) return null;
       if (this.sphereDroppedOff && this.lastSphereCyOff >= 256 && (!this.hasPrevSpherePos || this.prevSphereCyOff >= 256)) {
         return null;
@@ -10593,7 +10593,7 @@
     };
 
 
-  Part11Morph.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part11Morph.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var canvas = this.canvas;
       if (!this.isSpherePhase) {
         if (this.allScenesDone || this.sceneBlackVbls > 0) {
@@ -11251,7 +11251,7 @@
     };
 
 
-  Part12Plasma.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part12Plasma.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       if (this.done) {
         outFb.fill(BLACK_ABGR, 0, width * height);
         return;
@@ -11456,7 +11456,7 @@
 
 
   /** Returns active HIRES 128×32 hardware sprite descriptor for GPU overlay compositing. */
-  Part12Plasma.prototype.getHardwareSprite = function (alpha = 0) {
+  Part12Plasma.prototype.getHardwareSprite = function (alpha) { if (alpha === undefined) alpha = 0;
       if (this.done) return null;
       var hx = spriteXPosInterp(this.vbl, alpha);
       if (hx === null || hx >= 640 || hx + 128 <= 0) return null;
@@ -12215,7 +12215,7 @@
    * @param {number} [alpha=0]
    * @param {number} [loWOverride=0]
    */
-  Part13Scroller.prototype.getGlFrameState = function (alpha = 0, loWOverride = 0) {
+  Part13Scroller.prototype.getGlFrameState = function (alpha, loWOverride) { if (alpha === undefined) alpha = 0; if (loWOverride === undefined) loWOverride = 0;
       var loW = loWOverride > 320 ? loWOverride : (this.wideLoW > 320 ? this.wideLoW : 320);
       var a = (alpha > 0 && alpha < 1 && this.vbl > 4) ? alpha : 0;
       var st = this._glState;
@@ -12326,7 +12326,7 @@
     };
 
 
-  Part13Scroller.prototype._rebuildWideFrame = function (alpha = 0) {
+  Part13Scroller.prototype._rebuildWideFrame = function (alpha) { if (alpha === undefined) alpha = 0;
       this.wideDirty = false;
       var loW = this.wBufLoW;
       var frameH = this.wFrameH;
@@ -12404,7 +12404,7 @@
     };
 
 
-  Part13Scroller.prototype._rebuildFrame = function (alpha = 0) {
+  Part13Scroller.prototype._rebuildFrame = function (alpha) { if (alpha === undefined) alpha = 0;
       this.dirty = false;
       // 3. Project & XOR-fill all active 3D contours onto 352×96 bitplane 5
       var back = (alpha > 0 && alpha < 1 && this.vbl > 4) ? (1 - alpha) : 0;
@@ -12462,7 +12462,7 @@
     };
 
 
-  Part13Scroller.prototype.render = function (outFb, width, height, alpha = 0) {
+  Part13Scroller.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.vbl > 4) ? alpha : 0;
       // Native arbitrary-aspect widescreen 3D extruded chrome scroller
       var wt = resolveWideTarget(width, height, this.wideLoW);
@@ -13355,7 +13355,7 @@
     };
 
 
-  Part14End.prototype.renderFly = function (outFb, width, height, alpha = 0) {
+  Part14End.prototype.renderFly = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       var a = (alpha > 0 && alpha < 1 && this.hasPrevFly && this.prevProjZ !== this.curProjZ) ? alpha : 0;
       if (a > 0) {
         this._projectFly(
@@ -14124,7 +14124,7 @@
    * effects with native widescreen math (e.g. Part 2 Voxel Landscape) draw edge-to-edge,
    * while fixed 4:3 artwork renders centered with crisp black pillarboxes (zero stretching).
    */
-  DemoEngine.prototype.render = function (outFb, width, height, alpha = 0) {
+  DemoEngine.prototype.render = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       if (this.prevStage === ActiveStage.PART2_VOXEL) {
         this.part2.renderVoxel(outFb, width, height, alpha);
         return;
@@ -14208,7 +14208,7 @@
     };
 
 
-  DemoEngine.prototype._renderStage = function (outFb, width, height, alpha = 0) {
+  DemoEngine.prototype._renderStage = function (outFb, width, height, alpha) { if (alpha === undefined) alpha = 0;
       switch (this.prevStage) {
         case ActiveStage.PART1_INTRO: this.part1.render(outFb, width, height); break;
         case ActiveStage.PART2_GLITCH: this.part2.renderGlitch(this.part1, outFb, width, height); break;
@@ -14384,7 +14384,7 @@
 
 
   /** Returns active HIRES hardware sprite (`"MOTION BLUR"` / `"PLASMA ZOOM"`) for GPU overlay. */
-  DemoEngine.prototype.getHardwareSprite = function (alpha = 0) {
+  DemoEngine.prototype.getHardwareSprite = function (alpha) { if (alpha === undefined) alpha = 0;
       if (this.prevStage === ActiveStage.PART9_WARPER) return this.part9.getHardwareSprite(alpha);
       if (this.prevStage === ActiveStage.PART12_PLASMA) return this.part12.getHardwareSprite(alpha);
       return null;
@@ -14392,21 +14392,21 @@
 
 
   /** Returns active Part 01 GPU glyph sprite descriptor for hardware text compositing. */
-  DemoEngine.prototype.getPart1Sprites = function (alpha = 0) {
+  DemoEngine.prototype.getPart1Sprites = function (alpha) { if (alpha === undefined) alpha = 0;
       if (this.prevStage === ActiveStage.PART1_INTRO) return this.part1.getTextSprites(alpha);
       return null;
     };
 
 
   /** Returns active Part 11B Celtic Swirl whole-ball GPU sprite descriptor. */
-  DemoEngine.prototype.getPart11SphereSprite = function (alpha = 0) {
+  DemoEngine.prototype.getPart11SphereSprite = function (alpha) { if (alpha === undefined) alpha = 0;
       if (this.prevStage === ActiveStage.PART11_MORPH) return this.part11.getSphereSprite(alpha);
       return null;
     };
 
 
   /** Returns Part 13 Raytraced Scroller floating-point 3D geometry & ribbon state for WebGL 3D. */
-  DemoEngine.prototype.getPart13GlState = function (alpha = 0) {
+  DemoEngine.prototype.getPart13GlState = function (alpha) { if (alpha === undefined) alpha = 0;
       if (this.prevStage === ActiveStage.PART13_SCROLLER) {
         return this.part13.getGlFrameState(alpha, this.wideLoW > 320 ? this.wideLoW : 320);
       }
@@ -15784,9 +15784,14 @@
       selectEl.appendChild(opt);
     }
 
+    var _n7Log = (_G && typeof _G.__n7Log === 'function') ? _G.__n7Log : function () {};
+    var _n7Err = (_G && typeof _G.__n7Err === 'function') ? _G.__n7Err : function () {};
+    _n7Log('boot-start');
     var baseUrl = options.assetsBaseUrl || '../assets/';
     return loadAllAssets(baseUrl).then(function (assets) {
+      _n7Log('assets-ok');
       var engine = new DemoEngine(assets);
+      _n7Log('engine-ok');
       if (gl && sprCanvas && sprFb32) {
         hwSpriteActive = true;
         engine.setHardwareSpriteMode(true);
@@ -15807,6 +15812,7 @@
       });
 
       startBtn.disabled = false;
+      _n7Log('start-enabled gl=' + (glReady ? 1 : 0) + ' p13gl=' + (p13GlReady ? 1 : 0));
 
       var reqFsFn = root.requestFullscreen || root.webkitRequestFullscreen || null;
       var isStandalonePwa = (typeof navigator !== 'undefined' && navigator.standalone === true) ||
@@ -17281,6 +17287,10 @@
       });
 
       return { engine: engine, audio: audio, jumpToStageId: jumpToStageId };
+    }, function (err) {
+      var msg = (err && err.stack) ? String(err.stack) : String(err && err.message ? err.message : err);
+      _n7Err('boot-fail: ' + msg);
+      if (typeof console !== 'undefined' && console.error) console.error('[Nexus7] Boot failed:', err);
     });
   }
 
