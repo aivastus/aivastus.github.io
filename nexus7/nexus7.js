@@ -14281,6 +14281,12 @@
       this._lastVblAudioTime = 0;
       this.vblAlpha = 0;
       this._wClockMs = 0;
+      this._wVblTimeline = [];
+      this._wNextTickMs = 0;
+      this._wPllSmoothMs = 0;
+      this._wPllLastPerfMs = 0;
+      this._wLastVblMs = 0;
+      this._wAlpha = 0;
     }
 
 
@@ -14390,16 +14396,28 @@
           if (msg && msg.type === 'vbls' && !self.paused) {
             var list = msg.syncWords;
             var pNow = perfNowMs();
-            if (self._wClockMs === 0) {
-              self._wClockMs = pNow;
-            } else {
-              self._wClockMs += list.length * 20.0;
-              var err = pNow - self._wClockMs;
-              if (err > 60 || err < -60) self._wClockMs = pNow;
-              else self._wClockMs += err * 0.15;
+            if (self._wNextTickMs === 0) {
+              self._wPllSmoothMs = pNow;
+              self._wPllLastPerfMs = pNow;
+              self._wNextTickMs = pNow + 14.0;
             }
             for (var i = 0; i < list.length; i++) {
-              self.onVbl(list[i]);
+              self._wVblTimeline.push({ timeMs: self._wNextTickMs, sw: list[i] });
+              self._wNextTickMs += 20.0;
+            }
+            var targetEnd = pNow + 14.0 + list.length * 20.0;
+            var drift = (pNow + 14.0) - (self._wNextTickMs - list.length * 20.0);
+            if (drift > 90 || drift < -90) {
+              // Re-anchor cleanly only after major tab suspension / OS audio reset
+              var base = pNow + 14.0;
+              var rem = self._wVblTimeline.length;
+              for (var k = 0; k < rem; k++) {
+                self._wVblTimeline[k].timeMs = base + k * 20.0;
+              }
+              self._wNextTickMs = base + rem * 20.0;
+              self._wPllSmoothMs = pNow;
+            } else {
+              self._wNextTickMs += drift * 0.02;
             }
           }
         };
@@ -14470,6 +14488,12 @@
       this._lastVblAudioTime = 0;
       this.vblAlpha = 0;
       this._wClockMs = 0;
+      this._wVblTimeline = [];
+      this._wNextTickMs = 0;
+      this._wPllSmoothMs = 0;
+      this._wPllLastPerfMs = 0;
+      this._wLastVblMs = 0;
+      this._wAlpha = 0;
     };
 
 
@@ -14604,7 +14628,40 @@
    * Smart TVs (e.g. 42.67 ms steps at 60 Hz) while staying sample-locked across the full demo.
    */
   WebAudioDriver.prototype.pollVbls = function () {
-      if (this.mode !== 'buffer' || !this.ctx || this.paused) return;
+      if (!this.ctx || this.paused) return;
+      if (this.mode === 'worklet') {
+        if (this._wPllSmoothMs === 0) return;
+        var wpNow = perfNowMs();
+        var wDtMs = wpNow - this._wPllLastPerfMs;
+        if (wDtMs < 0) wDtMs = 0;
+        else if (wDtMs > 100) wDtMs = 100;
+        this._wPllLastPerfMs = wpNow;
+        var wSmooth = this._wPllSmoothMs + wDtMs;
+        var lead = this._wNextTickMs - wSmooth;
+        if (lead > 48) {
+          wSmooth += Math.min(1.5, (lead - 24) * 0.05);
+        } else if (lead < 2 && this._wVblTimeline.length === 0) {
+          wSmooth = Math.max(this._wPllSmoothMs, this._wNextTickMs - 2);
+        }
+        this._wPllSmoothMs = wSmooth;
+
+        var wtl = this._wVblTimeline;
+        var wFlushed = 0;
+        while (wFlushed < wtl.length && wtl[wFlushed].timeMs <= wSmooth) {
+          this._wLastVblMs = wtl[wFlushed].timeMs;
+          this.onVbl(wtl[wFlushed].sw);
+          wFlushed++;
+        }
+        if (wFlushed > 0) wtl.splice(0, wFlushed);
+        if (this._wLastVblMs > 0) {
+          var wa = (wSmooth - this._wLastVblMs) / 20.0;
+          this._wAlpha = wa < 0 ? 0 : (wa > 0.999 ? 0.999 : wa);
+        } else {
+          this._wAlpha = 0;
+        }
+        return;
+      }
+      if (this.mode !== 'buffer') return;
       var rawNow = this.ctx.currentTime;
       var pNow = perfNowMs();
       var stepped = rawNow !== this._lastRawCtxTime;
@@ -14676,9 +14733,8 @@
   WebAudioDriver.prototype.getVblAlpha = function () {
       if (this.paused) return 0;
       if (this.mode === 'buffer') return this.vblAlpha;
-      if (this.mode === 'worklet' && this._wClockMs > 0) {
-        var wa = (perfNowMs() - this._wClockMs) / 20.0;
-        return wa < 0 ? 0 : (wa > 0.999 ? 0.999 : wa);
+      if (this.mode === 'worklet') {
+        return this._wAlpha;
       }
       return 0;
     };
@@ -14688,6 +14744,11 @@
       if (row === undefined) row = 0;
       if (this.workletNode) {
         this._wClockMs = 0;
+        this._wVblTimeline.length = 0;
+        this._wNextTickMs = 0;
+        this._wPllSmoothMs = 0;
+        this._wLastVblMs = 0;
+        this._wAlpha = 0;
         this.workletNode.port.postMessage({ type: 'seek', pos: pos, row: row });
       } else if (this.fallbackPlayer) {
         this._workerGen++;
@@ -14720,6 +14781,11 @@
       this.paused = !!paused;
       if (this.workletNode) {
         this._wClockMs = 0;
+        this._wVblTimeline.length = 0;
+        this._wNextTickMs = 0;
+        this._wPllSmoothMs = 0;
+        this._wLastVblMs = 0;
+        this._wAlpha = 0;
         this.workletNode.port.postMessage({ type: 'pause', paused: this.paused });
       } else if (this.fallbackPlayer && this.ctx) {
         if (!this.paused) {
@@ -15273,7 +15339,6 @@
     var p13DynBuf = null;
     var p13QuadBuf = null;
     var p13TexFrames = null;
-    var p13TexPal = null;
     var p13TexBounds = null;
     var p13AttrPos = -1;
     var p13ULoW = null;
@@ -15281,7 +15346,7 @@
     var p13UFrame0 = null;
     var p13UFrame1 = null;
     var p13UWaveAlpha = null;
-    var p13UPalRow = null;
+    var p13UPalXOff = null;
     var p13W = 0;
     var p13H = 0;
 
@@ -15301,26 +15366,26 @@
           'uniform float u_passMode;\n' +
           'varying vec2 v_amiga;\n' +
           'void main() {\n' +
-          '  float sx = (u_passMode > 1.5) ? (a_v.x * u_loW) : a_v.x;\n' +
-          '  float sy = (u_passMode > 1.5) ? (a_v.y * 256.0) : a_v.y;\n' +
-          '  float rx = (u_passMode < 0.5) ? a_v.z : sx;\n' +
-          '  float ry = (u_passMode < 0.5) ? a_v.w : sy;\n' +
+          '  float sx = (u_passMode > 1.5 && u_passMode < 2.5) ? (a_v.x * u_loW) : a_v.x;\n' +
+          '  float sy = (u_passMode > 1.5 && u_passMode < 2.5) ? (a_v.y * 256.0) : a_v.y;\n' +
+          '  float rx = (u_passMode < 0.5 || u_passMode > 2.5) ? a_v.z : sx;\n' +
+          '  float ry = (u_passMode < 0.5 || u_passMode > 2.5) ? a_v.w : sy;\n' +
           '  v_amiga = vec2(rx, ry);\n' +
           '  float ndcX = (sx / u_loW) * 2.0 - 1.0;\n' +
           '  float ndcY = 1.0 - (sy / 256.0) * 2.0;\n' +
-          '  float ndcZ = (u_passMode < 0.5) ? (1.0 - 2.0 * clamp(ry / 256.0, 0.0, 1.0)) : 0.0;\n' +
+          '  float ndcZ = (u_passMode < 0.5 || u_passMode > 2.5) ? (1.0 - 2.0 * clamp(ry / 256.0, 0.0, 1.0)) : 0.0;\n' +
           '  gl_Position = vec4(ndcX, ndcY, ndcZ, 1.0);\n' +
           '}';
         var fsSrc =
           '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n' +
           'uniform sampler2D u_frames;\n' +
-          'uniform sampler2D u_pal;\n' +
           'uniform sampler2D u_bounds;\n' +
           'uniform float u_loW;\n' +
+          'uniform float u_passMode;\n' +
           'uniform float u_frame0;\n' +
           'uniform float u_frame1;\n' +
           'uniform float u_waveAlpha;\n' +
-          'uniform float u_palRow;\n' +
+          'uniform float u_palXOff;\n' +
           'varying vec2 v_amiga;\n' +
           'vec2 mapRibbonCoord(float fx, float fy) {\n' +
           '  if (fx >= 16.0 && fx <= 335.0 && fy >= 0.0 && fy <= 95.0) {\n' +
@@ -15341,33 +15406,20 @@
           '  }\n' +
           '  vec2 bnd = texture2D(u_bounds, vec2((floor(clamp(sx, 0.0, 351.0)) + 0.5) / 352.0, 0.5)).rg * 255.0;\n' +
           '  float sy = clamp(bnd.r + v * (bnd.g - bnd.r), bnd.r, bnd.g);\n' +
-          '  return vec2(sx, sy);\n' +
+          '  return vec2(clamp(sx, 0.0, 351.0), clamp(sy, 0.0, 95.0));\n' +
           '}\n' +
-          'vec3 samplePal(float ix, float iy, float fIdx) {\n' +
-          '  float uy = (fIdx * 96.0 + clamp(iy, 0.0, 95.0) + 0.5) / 1536.0;\n' +
-          '  float ux = (clamp(ix, 0.0, 351.0) + 0.5) / 352.0;\n' +
-          '  float cIdx = floor(texture2D(u_frames, vec2(ux, uy)).r * 255.0 + 0.5);\n' +
-          '  return texture2D(u_pal, vec2((cIdx + 0.5) / 16.0, u_palRow)).rgb;\n' +
-          '}\n' +
-          'vec3 sampleChrome(float sx, float sy, float fIdx) {\n' +
-          '  float x0 = floor(sx);\n' +
-          '  float y0 = floor(sy);\n' +
-          '  float tx = sx - x0;\n' +
-          '  float ty = sy - y0;\n' +
-          '  float x1 = min(351.0, x0 + 1.0);\n' +
-          '  float y1 = min(95.0, y0 + 1.0);\n' +
-          '  vec3 c00 = samplePal(x0, y0, fIdx);\n' +
-          '  vec3 c10 = samplePal(x1, y0, fIdx);\n' +
-          '  vec3 c01 = samplePal(x0, y1, fIdx);\n' +
-          '  vec3 c11 = samplePal(x1, y1, fIdx);\n' +
-          '  return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);\n' +
+          'vec3 sampleChromeFast(vec2 rc, float fIdx) {\n' +
+          '  float uy = (fIdx * 98.0 + 1.0 + rc.y + 0.5) / 1568.0;\n' +
+          '  float ux = (u_palXOff + rc.x + 0.5) / 704.0;\n' +
+          '  return texture2D(u_frames, vec2(ux, uy)).rgb;\n' +
           '}\n' +
           'void main() {\n' +
+          '  if (u_passMode > 2.5) { gl_FragColor = vec4(0.0); return; }\n' +
           '  float fx = v_amiga.x - u_loW * 0.5 + 176.0;\n' +
           '  float fy = v_amiga.y - 96.0;\n' +
           '  vec2 rc = mapRibbonCoord(fx, fy);\n' +
-          '  vec3 col0 = sampleChrome(rc.x, rc.y, u_frame0);\n' +
-          '  vec3 col1 = (u_waveAlpha > 0.001) ? sampleChrome(rc.x, rc.y, u_frame1) : col0;\n' +
+          '  vec3 col0 = sampleChromeFast(rc, u_frame0);\n' +
+          '  vec3 col1 = (u_waveAlpha > 0.001) ? sampleChromeFast(rc, u_frame1) : col0;\n' +
           '  gl_FragColor = vec4(mix(col0, col1, u_waveAlpha), 1.0);\n' +
           '}';
         function comp13(type, src) {
@@ -15394,10 +15446,9 @@
         p13UFrame0 = gl13.getUniformLocation(p13Prog, 'u_frame0');
         p13UFrame1 = gl13.getUniformLocation(p13Prog, 'u_frame1');
         p13UWaveAlpha = gl13.getUniformLocation(p13Prog, 'u_waveAlpha');
-        p13UPalRow = gl13.getUniformLocation(p13Prog, 'u_palRow');
+        p13UPalXOff = gl13.getUniformLocation(p13Prog, 'u_palXOff');
         gl13.uniform1i(gl13.getUniformLocation(p13Prog, 'u_frames'), 0);
-        gl13.uniform1i(gl13.getUniformLocation(p13Prog, 'u_pal'), 1);
-        gl13.uniform1i(gl13.getUniformLocation(p13Prog, 'u_bounds'), 2);
+        gl13.uniform1i(gl13.getUniformLocation(p13Prog, 'u_bounds'), 1);
 
         p13DynBuf = gl13.createBuffer();
         gl13.bindBuffer(gl13.ARRAY_BUFFER, p13DynBuf);
@@ -16241,34 +16292,47 @@
       function ensurePart13GlTextures() {
         if (!p13GlReady || !gl13 || p13StaticUploaded || !engine.part13) return p13StaticUploaded;
         var d = engine.part13.getGlStaticData();
-        function makeTex(unit, w, h, fmt, pixels) {
+        function makeTex(unit, w, h, fmt, filt, pixels) {
           var t = gl13.createTexture();
           gl13.activeTexture(unit);
           gl13.bindTexture(gl13.TEXTURE_2D, t);
           gl13.pixelStorei(gl13.UNPACK_ALIGNMENT, 1);
-          gl13.texParameteri(gl13.TEXTURE_2D, gl13.TEXTURE_MIN_FILTER, gl13.NEAREST);
-          gl13.texParameteri(gl13.TEXTURE_2D, gl13.TEXTURE_MAG_FILTER, gl13.NEAREST);
+          gl13.texParameteri(gl13.TEXTURE_2D, gl13.TEXTURE_MIN_FILTER, filt);
+          gl13.texParameteri(gl13.TEXTURE_2D, gl13.TEXTURE_MAG_FILTER, filt);
           gl13.texParameteri(gl13.TEXTURE_2D, gl13.TEXTURE_WRAP_S, gl13.CLAMP_TO_EDGE);
           gl13.texParameteri(gl13.TEXTURE_2D, gl13.TEXTURE_WRAP_T, gl13.CLAMP_TO_EDGE);
           gl13.texImage2D(gl13.TEXTURE_2D, 0, fmt, w, h, 0, fmt, gl13.UNSIGNED_BYTE, pixels);
           return t;
         }
-        var lum = new Uint8Array(352 * 96 * 16);
+        // Pre-bake 704×1568 RGBA atlas (`x=0..351` walls `pal[0..15]`, `x=352..703` top `pal[16..31]`,
+        // 98 rows per frame with 1px clamped borders so hardware gl.LINEAR never bleeds across frames).
+        var atlas32 = new Uint32Array(704 * 98 * 16);
+        var pal = d.pal;
         var raw = d.framesRaw;
         for (var fi = 0; fi < 16; fi++) {
-          var sBase = fi * 96 * 176;
-          var dBase = fi * 96 * 352;
-          for (var p = 0; p < 96 * 176; p++) {
-            var b = raw[sBase + p];
-            lum[dBase + p * 2] = (b >>> 4) & 0x0F;
-            lum[dBase + p * 2 + 1] = b & 0x0F;
+          var fRawBase = fi * 96 * 176;
+          var dstFrameY = fi * 98;
+          for (var ry = 0; ry < 96; ry++) {
+            var sRow = fRawBase + ry * 176;
+            var dRow = (dstFrameY + 1 + ry) * 704;
+            for (var pxPair = 0; pxPair < 176; pxPair++) {
+              var b = raw[sRow + pxPair];
+              var i0 = (b >>> 4) & 0x0F;
+              var i1 = b & 0x0F;
+              var x2 = pxPair * 2;
+              atlas32[dRow + x2] = pal[i0];
+              atlas32[dRow + x2 + 1] = pal[i1];
+              atlas32[dRow + 352 + x2] = pal[16 | i0];
+              atlas32[dRow + 352 + x2 + 1] = pal[16 | i1];
+            }
           }
+          // Clamp 1px top & bottom border rows for each slice
+          var r0Off = (dstFrameY + 1) * 704;
+          var r95Off = (dstFrameY + 96) * 704;
+          atlas32.set(atlas32.subarray(r0Off, r0Off + 704), dstFrameY * 704);
+          atlas32.set(atlas32.subarray(r95Off, r95Off + 704), (dstFrameY + 97) * 704);
         }
-        p13TexFrames = makeTex(gl13.TEXTURE0, 352, 96 * 16, gl13.LUMINANCE, lum);
-
-        var pal32 = new Uint32Array(16 * 2);
-        for (var pi = 0; pi < 32; pi++) pal32[pi] = d.pal[pi];
-        p13TexPal = makeTex(gl13.TEXTURE1, 16, 2, gl13.RGBA, new Uint8Array(pal32.buffer));
+        p13TexFrames = makeTex(gl13.TEXTURE0, 704, 98 * 16, gl13.RGBA, gl13.LINEAR, new Uint8Array(atlas32.buffer));
 
         var bnd = new Uint8Array(352 * 4);
         for (var xi = 0; xi < 352; xi++) {
@@ -16277,7 +16341,7 @@
           bnd[xi * 4 + 2] = 0;
           bnd[xi * 4 + 3] = 255;
         }
-        p13TexBounds = makeTex(gl13.TEXTURE2, 352, 1, gl13.RGBA, bnd);
+        p13TexBounds = makeTex(gl13.TEXTURE1, 352, 1, gl13.RGBA, gl13.NEAREST, bnd);
         p13StaticUploaded = true;
         return true;
       }
@@ -16295,9 +16359,10 @@
 
         var sw = stage ? stage.clientWidth : (widescreen ? wideHiresW : CANVAS_W);
         var sh = stage ? stage.clientHeight : ((sw * 9) / 16);
-        var dpr = typeof window !== 'undefined' && window.devicePixelRatio ? Math.min(2, window.devicePixelRatio) : 1;
-        var wantW = Math.min(2560, Math.max(wideHiresW || 640, Math.round(sw * dpr)));
-        var wantH = Math.min(1440, Math.max(256, Math.round(sh * dpr)));
+        var rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        var dpr = sw >= 960 ? 1 : Math.min(1.5, rawDpr);
+        var wantW = Math.min(1920, Math.max(wideHiresW || 640, Math.round(sw * dpr)));
+        var wantH = Math.min(1080, Math.max(256, Math.round(sh * dpr)));
         if (p13Canvas.width !== wantW || p13Canvas.height !== wantH) {
           p13W = wantW;
           p13H = wantH;
@@ -16326,17 +16391,25 @@
         g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT | g.STENCIL_BUFFER_BIT);
 
         if (st.wallVertCount > 0) {
-          // Pass 1: 3D extruded chrome walls sorted by Y depth (`gl.LESS`, nearest lower silhouette wins)
           g.disable(g.STENCIL_TEST);
           g.enable(g.DEPTH_TEST);
-          g.depthFunc(g.LESS);
-          g.depthMask(true);
-          g.colorMask(true, true, true, true);
-          g.uniform1f(p13UPassMode, 0.0);
-          g.uniform1f(p13UPalRow, 0.25);
           g.bindBuffer(g.ARRAY_BUFFER, p13DynBuf);
           g.bufferSubData(g.ARRAY_BUFFER, 0, st.wallVerts.subarray(0, st.wallVertCount * 4));
           g.vertexAttribPointer(p13AttrPos, 4, g.FLOAT, false, 0, 0);
+
+          // Pass 1A: Zero-texture Depth Pre-Pass kills 90% of overlapping wall fragment work
+          g.depthFunc(g.LESS);
+          g.depthMask(true);
+          g.colorMask(false, false, false, false);
+          g.uniform1f(p13UPassMode, 3.0);
+          g.drawArrays(g.TRIANGLES, 0, st.wallVertCount);
+
+          // Pass 1B: Shade ONLY winning front chrome walls (`depthFunc(EQUAL)`, <= 1x overdraw!)
+          g.depthFunc(g.EQUAL);
+          g.depthMask(false);
+          g.colorMask(true, true, true, true);
+          g.uniform1f(p13UPassMode, 0.0);
+          g.uniform1f(p13UPalXOff, 0.0);
           g.drawArrays(g.TRIANGLES, 0, st.wallVertCount);
         }
 
@@ -16364,7 +16437,7 @@
           g.stencilFunc(g.NOTEQUAL, 0, 0xFF);
           g.stencilOp(g.ZERO, g.ZERO, g.ZERO);
           g.uniform1f(p13UPassMode, 2.0);
-          g.uniform1f(p13UPalRow, 0.75);
+          g.uniform1f(p13UPalXOff, 352.0);
           g.bindBuffer(g.ARRAY_BUFFER, p13QuadBuf);
           g.vertexAttribPointer(p13AttrPos, 4, g.FLOAT, false, 0, 0);
           g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
