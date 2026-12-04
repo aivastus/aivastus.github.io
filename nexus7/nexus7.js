@@ -2110,6 +2110,8 @@
       this.textDirtyMaxX = -1;
       this.palette64 = new Uint32Array(64);
       this.lineRgb = new Uint32Array(SRC_W);
+      this._hasCopyWithin = typeof Uint32Array !== 'undefined' &&
+        typeof Uint32Array.prototype.copyWithin === 'function';
       // 16-frame chunky & dstW-resampled caches populated lazily on first display of each slot.
       this.chunkySlots = new Array(16);
       this.resampSlots = new Array(16);
@@ -2443,6 +2445,50 @@
 
 
   /**
+   * Pre-warms one slice (`0..16`) of the 16-frame vortex cache and JIT loops during
+   * the pre-playback black wait so `vbl = 0..400` runs with zero cold stalls.
+   * Slices `0..15` unpack/resample one frame each; slice `16` JIT-warms both text
+   * and non-text render paths into `scratchFb` then resets back to clean `vbl = 0`.
+   * @param {number} sliceIdx
+   * @param {number} width
+   * @param {number} height
+   * @param {Uint32Array} scratchFb
+   * @returns {boolean} `true` when warmup is complete and `reset()` has run.
+   */
+  Part01Intro.prototype.warmupSlice = function (sliceIdx, width, height, scratchFb) {
+      if (sliceIdx === 0) {
+        this.reset();
+      }
+      if (sliceIdx >= 0 && sliceIdx < 16) {
+        var slot = (this.vblTick >>> 1) & 15;
+        this._getResampledSlot(slot, width);
+        this.stepVbl();
+        this.stepVbl();
+        return false;
+      }
+      if (scratchFb) {
+        this.vblTick = 0x190;
+        for (var i = 0; i < 6; i++) {
+          this._stepCredits();
+          this._updatePalettes();
+          this.render(scratchFb, width, height);
+        }
+      }
+      this.reset();
+      return true;
+    };
+
+
+  /** Synchronously warms all 16 vortex slots and render paths for `width x height`. */
+  Part01Intro.prototype.warmup = function (width, height) {
+      var scratchFb = new Uint32Array(width * height);
+      for (var s = 0; s <= 16; s++) {
+        this.warmupSlice(s, width, height, scratchFb);
+      }
+    };
+
+
+  /**
    * Renders the active 704×136 cinemascope frame into an ABGR32 framebuffer.
    * @param {Uint32Array} outFb
    * @param {number} width
@@ -2485,7 +2531,11 @@
 
         // Skip re-decoding the same bitplane scanline when vertical scaling repeats `sy`!
         if (sy === cachedSy) {
-          outFb.set(outFb.subarray(dstBase - width, dstBase), dstBase);
+          if (this._hasCopyWithin) {
+            outFb.copyWithin(dstBase, dstBase - width, dstBase);
+          } else {
+            outFb.set(outFb.subarray(dstBase - width, dstBase), dstBase);
+          }
           continue;
         }
         cachedSy = sy;
@@ -13358,6 +13408,12 @@
     };
 
 
+  /** Pre-warms one slice (`0..16`) of Part 01 Opening Credits during the pre-playback hold. */
+  DemoEngine.prototype.warmupPart1Slice = function (sliceIdx, width, height, scratchFb) {
+      return this.part1.warmupSlice(sliceIdx, width, height, scratchFb);
+    };
+
+
   /** Secretly updates the End Screen footer year in Roman numerals without interrupting playback. */
   DemoEngine.prototype.setEndScreenEasterEggYear = function (year) {
       this.part14.setEasterEggYear(year);
@@ -15343,8 +15399,9 @@
         requestWakeLock();
 
         var wideWarmStarted = false;
-        function startBackgroundWideWarmup() {
+        function launchPart09WideWorker(allowMainFallback) {
           if (wideWarmStarted || !widescreen || typeof engine.prepareWideStep !== 'function') return;
+          if (engine.part9 && engine.part9.wideBaseR) { wideWarmStarted = true; return; }
           wideWarmStarted = true;
 
           function startSlicedFallback() {
@@ -15360,43 +15417,117 @@
             setTimeout(tickWarm, 500);
           }
 
-          // Wait 12s into playback (past TV opening audio prefill & first Part 01 frames), then
-          // synthesize Part 09's 768×768 texture off-thread in a Worker (0 ms main-thread jank!).
-          setTimeout(function () {
-            if (!started || !widescreen || (engine.part9 && engine.part9.wideBaseR)) return;
-            if (typeof Worker === 'function' && typeof Blob === 'function' &&
-                typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' &&
-                engine.part9 && engine.part9.texRaw) {
-              try {
-                var code = buildPart09WideWorkerCode();
-                var blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-                var worker = new Worker(blobUrl);
-                worker.onmessage = function (ev) {
-                  var d = ev.data;
-                  if (d && d.rBuf && d.gBuf && d.bBuf && engine.part9) {
-                    engine.part9.setWideTexBuffers(d.rBuf, d.gBuf, d.bBuf);
-                  }
-                  try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-                  worker.terminate();
-                };
-                worker.onerror = function () {
-                  try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-                  worker.terminate();
-                  startSlicedFallback();
-                };
-                var copyBuf = new Uint8Array(engine.part9.texRaw).buffer;
-                worker.postMessage(copyBuf, [copyBuf]);
-                return;
-              } catch (_) {}
+          if (typeof Worker === 'function' && typeof Blob === 'function' &&
+              typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' &&
+              engine.part9 && engine.part9.texRaw) {
+            try {
+              var code = buildPart09WideWorkerCode();
+              var blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+              var worker = new Worker(blobUrl);
+              worker.onmessage = function (ev) {
+                var d = ev.data;
+                if (d && d.rBuf && d.gBuf && d.bBuf && engine.part9) {
+                  engine.part9.setWideTexBuffers(d.rBuf, d.gBuf, d.bBuf);
+                }
+                try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                worker.terminate();
+              };
+              worker.onerror = function () {
+                try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+                worker.terminate();
+                if (allowMainFallback) startSlicedFallback();
+              };
+              var copyBuf = new Uint8Array(engine.part9.texRaw).buffer;
+              worker.postMessage(copyBuf, [copyBuf]);
+              return;
+            } catch (_) {}
+          }
+          if (allowMainFallback) startSlicedFallback();
+        }
+
+        var p1WarmDone = false;
+        var p1WarmSlice = 0;
+        var warmScratchFb = null;
+        var warmScratchW = 0;
+
+        function runNextPart1WarmSlice() {
+          syncRenderWidthForStage();
+          if (!warmScratchFb || warmScratchW !== renderW) {
+            warmScratchW = renderW;
+            warmScratchFb = new Uint32Array(renderW * renderH);
+          }
+          var done = engine.warmupPart1Slice(p1WarmSlice, renderW, renderH, warmScratchFb);
+          p1WarmSlice++;
+          if (done || p1WarmSlice > 16) p1WarmDone = true;
+        }
+
+        function schedulePrePlaybackWarmups() {
+          var firstDelay = Math.max(50, 450 - (nowMs() - t0));
+          function tickP1() {
+            if (started || p1WarmDone) {
+              if (!started) scheduleHeavyWaitWarmups();
+              return;
             }
-            startSlicedFallback();
+            if ((nowMs() - t0) >= START_PAUSE_MS - 180) return;
+            runNextPart1WarmSlice();
+            if (p1WarmDone) {
+              scheduleHeavyWaitWarmups();
+            } else {
+              setTimeout(tickP1, 50);
+            }
+          }
+          function scheduleHeavyWaitWarmups() {
+            function ifRoom(minRemainMs, fn) {
+              if (!started && (START_PAUSE_MS - (nowMs() - t0)) > minRemainMs) fn();
+            }
+            setTimeout(function () {
+              ifRoom(600, function () { engine.preparePart4(); });
+            }, 150);
+            if (widescreen && typeof engine.prepareWideStep === 'function') {
+              setTimeout(function () {
+                ifRoom(550, function () { engine.prepareWideStep(1); });
+              }, 450);
+              setTimeout(function () {
+                ifRoom(500, function () { engine.prepareWideStep(2); });
+              }, 750);
+              setTimeout(function () {
+                ifRoom(450, function () { engine.prepareWideStep(3); });
+              }, 1050);
+              setTimeout(function () {
+                if (!started && (START_PAUSE_MS - (nowMs() - t0)) > 350) {
+                  launchPart09WideWorker(false);
+                }
+              }, 1350);
+            }
+            // Pre-warm GPU texture upload / compositor path while still holding black screen
+            var gpuWarmDelay = Math.max(50, (START_PAUSE_MS - 350) - (nowMs() - t0));
+            setTimeout(function () {
+              if (!started) {
+                fb32.fill(BLACK_PIXEL);
+                presentFrame();
+              }
+            }, gpuWarmDelay);
+          }
+          setTimeout(tickP1, firstDelay);
+        }
+
+        function startBackgroundWideWarmup() {
+          // Only spawns Part 09 Worker/fallback at +12s if it didn't already run during the 5s wait
+          setTimeout(function () {
+            if (!started) return;
+            launchPart09WideWorker(true);
           }, 12000);
         }
 
         audioInitPromise.then(function () {
           requestWakeLock();
+          schedulePrePlaybackWarmups();
           var waitMs = Math.max(0, START_PAUSE_MS - (nowMs() - t0));
           setTimeout(function () {
+            while (!p1WarmDone && p1WarmSlice <= 16) {
+              runNextPart1WarmSlice();
+            }
+            warmScratchFb = null;
             vblQueue.length = 0;
             if (audio.mode === 'worklet') {
               audio.setPaused(false);
