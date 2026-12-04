@@ -15599,7 +15599,7 @@
     '  font-family: monospace; overflow: hidden; overscroll-behavior: none;',
     '  -webkit-tap-highlight-color: transparent; }',
     'body.n7-hide-cursor, body.n7-hide-cursor * { cursor: none !important; }',
-    '#nexus7-root { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%;',
+    '#nexus7-root { position: fixed; top: 0; right: 0; bottom: 0; left: 0;',
     '  display: -webkit-flex; display: flex;',
     '  -webkit-align-items: center; align-items: center; -webkit-justify-content: center;',
     '  justify-content: center; background: #000; user-select: none; -webkit-user-select: none;',
@@ -15767,7 +15767,7 @@
       var ar = widescreen ? wideAr : (4 / 3);
       var w = Math.min(vw, vh * ar);
       var h = Math.min(vh, vw / ar);
-      if (!tvWake && widescreen && Math.abs(w - vw) < 2 && Math.abs(h - vh) < 2) {
+      if (!tvWake && Math.abs(w - vw) < 2 && Math.abs(h - vh) < 2) {
         stage.style.width = '100%';
         stage.style.height = '100%';
       } else {
@@ -15777,15 +15777,14 @@
     }
     function updateStageGeometry() {
       if (!stage) return;
-      if (!widescreen) {
-        stage.style.width = '';
-        stage.style.height = '';
-        if (!hasCssMin) fitLegacyStage();
-        return;
-      }
       var vp = getRootViewportSize();
       if (!hasCssMin || (vp.w > 0 && vp.h > 0)) {
         fitLegacyStage();
+        return;
+      }
+      if (!widescreen) {
+        stage.style.width = '';
+        stage.style.height = '';
         return;
       }
       var arStr = wideAr.toFixed(6);
@@ -16288,6 +16287,16 @@
           window.matchMedia('(display-mode: standalone)').matches ||
           window.matchMedia('(display-mode: fullscreen)').matches
         ));
+      if (isStandalonePwa) {
+        // iOS/iPadOS `black-translucent` Home Screen PWAs report `100%` / `innerHeight`
+        // 20px short of the physical screen (`748px` instead of `768px` on iPad 5),
+        // leaving a 20px black strip at the bottom. `100vh` fills the full display edge-to-edge.
+        try {
+          document.documentElement.style.height = '100vh';
+          document.body.style.height = '100vh';
+          root.style.height = '100vh';
+        } catch (_) {}
+      }
       var hasIosVideoFs = !reqFsFn && !isStandalonePwa && typeof HTMLVideoElement !== 'undefined' &&
         typeof HTMLVideoElement.prototype.webkitEnterFullscreen === 'function' &&
         typeof canvas.captureStream === 'function';
@@ -16327,6 +16336,8 @@
       if (initSpec) {
         engine.setWideWidth(initSpec.hiresW >>> 1);
         applyAspectMode(true, initSpec.hiresW, initSpec.ar, engine.isHiresStage());
+      } else {
+        updateStageGeometry();
       }
 
       var userToggledAspect = false;
@@ -16548,7 +16559,8 @@
       if (debugMode) {
         var vp0 = getRootViewportSize();
         _n7Log('CAPS vp=' + vp0.w + 'x' + vp0.h + ' wide=' + (widescreen ? wideHiresW : 0) +
-          ' ar=' + wideAr.toFixed(3) + ' hwSpr=' + (hwSpriteActive ? 1 : 0) +
+          ' ar=' + wideAr.toFixed(3) + ' pwa=' + (isStandalonePwa ? 1 : 0) +
+          ' hwSpr=' + (hwSpriteActive ? 1 : 0) +
           ' iosVidFs=' + (hasIosVideoFs ? 1 : 0) + ' touch=' + (isTouchDevice ? 1 : 0) +
           ' part=' + startPartNum + ' gpu=' + (gpuLabel || 'none'));
       }
