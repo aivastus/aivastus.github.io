@@ -15909,6 +15909,7 @@
       }
 
       var userToggledAspect = false;
+      var triggerPart09Warmup = null;
       function syncAutoWidescreenOnResize() {
         var spec = computeDisplayWideSpec();
         if (!spec) {
@@ -15932,6 +15933,7 @@
           engine.setWideWidth(spec.hiresW >>> 1);
           applyAspectMode(true, spec.hiresW, spec.ar, engine.isHiresStage());
           if (started) {
+            if (triggerPart09Warmup) triggerPart09Warmup(true);
             syncRenderWidthForStage();
             engine.render(fb32, renderW, renderH);
             presentFrame();
@@ -17146,15 +17148,24 @@
               worker.onerror = function () {
                 try { URL.revokeObjectURL(blobUrl); } catch (_) {}
                 worker.terminate();
-                if (allowMainFallback) startSlicedFallback();
+                if (allowMainFallback) {
+                  startSlicedFallback();
+                } else {
+                  wideWarmStarted = false;
+                }
               };
               var copyBuf = new Uint8Array(engine.part9.texRaw).buffer;
               worker.postMessage(copyBuf, [copyBuf]);
               return;
             } catch (_) {}
           }
-          if (allowMainFallback) startSlicedFallback();
+          if (allowMainFallback) {
+            startSlicedFallback();
+          } else {
+            wideWarmStarted = false;
+          }
         }
+        triggerPart09Warmup = launchPart09WideWorker;
 
         var p1WarmDone = false;
         var p1WarmSlice = 0;
