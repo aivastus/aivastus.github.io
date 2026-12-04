@@ -3718,6 +3718,14 @@
         this.frontPal[i] = xrgbToAbgr(readU32LE(palBytes, i * 4));
       }
       this.backRingCol = xrgbToAbgr(readU32LE(palBytes, 16 * 4));
+      this.frontPal[0] = this.backRingCol;
+      this.ringBandLut = new Uint8Array(512);
+      for (var h = -256; h < 256; h++) {
+        var a = h < 0 ? -h : h;
+        if (a >= 85 || (a >= 48 && a <= 63) || (a >= 11 && a <= 26)) {
+          this.ringBandLut[h + 256] = 1;
+        }
+      }
       this.bgTargetRgb = new Uint32Array(4);
       for (var i = 0; i < 4; i++) {
         this.bgTargetRgb[i] = readU32LE(palBytes, (17 + i) * 4);
@@ -3933,7 +3941,7 @@
     };
 
 
-  Part04Sphere.prototype._ensureWideBg = function (loW) {
+  Part04Sphere.prototype._ensureWideBg = function (loW, fillCache) { if (fillCache === undefined) fillCache = true;
       if (this.wideBufW !== loW || !this.wideCanvas) {
         this.wideBufW = loW;
         this.wideBgPixels = getWideBg(this.bgPixels, 'part04', loW);
@@ -3941,15 +3949,21 @@
         this.wideCanvas = new Uint32Array(loW * SRC_H);
         this.cachedWideBgFade = -1;
       }
+      if (!fillCache) return;
       var fadeKey = this.fadeVbl < 50 ? this.fadeVbl : 50;
       if (this.cachedWideBgFade !== fadeKey) {
         var wBg = this.wideBgPixels;
         var wCache = this.wideBgCache;
         var bgPal = this.bgPal;
         var n = loW * SRC_H;
-        for (var i = 0; i < n; i++) {
+        var i = 0;
+        for (; i + 3 < n; i += 4) {
           wCache[i] = bgPal[wBg[i]];
+          wCache[i + 1] = bgPal[wBg[i + 1]];
+          wCache[i + 2] = bgPal[wBg[i + 2]];
+          wCache[i + 3] = bgPal[wBg[i + 3]];
         }
+        for (; i < n; i++) wCache[i] = bgPal[wBg[i]];
         this.cachedWideBgFade = fadeKey;
       }
     };
@@ -3964,6 +3978,7 @@
       var shadeArr = this.sphereShade;
       var frontPal = this.frontPal;
       var backCol = this.backRingCol;
+      var ringLut = this.ringBandLut;
 
       for (var sy = syStart; sy < syEnd; sy++) {
         var x0 = sphMinX[sy];
@@ -3976,22 +3991,17 @@
         var dstBase = (topY + sy) * dstW + leftX;
         var yTerm = (sy - SPH_CY) * ay;
         var lutRow = sy * SPH_W;
+        var xyDot = (x0 - SPH_CX) * ax + yTerm;
+        var idx = lutRow + x0;
+        var di = dstBase + x0;
+        var endDi = dstBase + x1;
 
-        for (var sx = x0; sx <= x1; sx++) {
-          var dz = dzLut[lutRow + sx];
-          var xyDot = (sx - SPH_CX) * ax + yTerm;
-          var zTerm = dz * az;
-          var hFront = (xyDot - zTerm) >> 8;
-          var af = hFront < 0 ? -hFront : hFront;
-          if (af >= 85 || (af >= 48 && af <= 63) || (af >= 11 && af <= 26)) {
-            var sh = shadeArr[lutRow + sx];
-            dst[dstBase + sx] = sh > 0 ? frontPal[sh] : backCol;
-          } else {
-            var hBack = (xyDot + zTerm) >> 8;
-            var ab = hBack < 0 ? -hBack : hBack;
-            if (ab >= 85 || (ab >= 48 && ab <= 63) || (ab >= 11 && ab <= 26)) {
-              dst[dstBase + sx] = backCol;
-            }
+        for (; di <= endDi; idx++, di++, xyDot += ax) {
+          var zTerm = dzLut[idx] * az;
+          if (ringLut[((xyDot - zTerm) >> 8) + 256]) {
+            dst[di] = frontPal[shadeArr[idx]];
+          } else if (ringLut[((xyDot + zTerm) >> 8) + 256]) {
+            dst[di] = backCol;
           }
         }
       }
@@ -4029,16 +4039,32 @@
       var wt = resolveWideTarget(width, height, this.wideLoW);
       if (wt) {
         var loW = wt.loW;
-        this._ensureWideBg(loW);
         var leftX = a > 0
           ? Math.round(this.prevWideDispX + (this.wideDispX - this.prevWideDispX) * a)
           : this.wideDispX;
         var topY = curDispY - 100;
 
         if (!wt.hires) {
-          outFb.set(this.wideBgCache);
+          if (this.fadeVbl < 50) {
+            this._ensureWideBg(loW, false);
+            var wBg = this.wideBgPixels;
+            var bgPal = this.bgPal;
+            var n = loW * SRC_H;
+            var i = 0;
+            for (; i + 3 < n; i += 4) {
+              outFb[i] = bgPal[wBg[i]];
+              outFb[i + 1] = bgPal[wBg[i + 1]];
+              outFb[i + 2] = bgPal[wBg[i + 2]];
+              outFb[i + 3] = bgPal[wBg[i + 3]];
+            }
+            for (; i < n; i++) outFb[i] = bgPal[wBg[i]];
+          } else {
+            this._ensureWideBg(loW, true);
+            outFb.set(this.wideBgCache);
+          }
           this._stampSphereRows(outFb, loW, leftX, topY, curAxisX, curAxisY, curAxisZ);
         } else {
+          this._ensureWideBg(loW, true);
           var wCanvas = this.wideCanvas;
           wCanvas.set(this.wideBgCache);
           this._stampSphereRows(wCanvas, loW, leftX, topY, curAxisX, curAxisY, curAxisZ);
@@ -4051,6 +4077,33 @@
         return;
       }
 
+      var leftX = (a > 0 ? Math.round(this.prevDispX + (this.dispX - this.prevDispX) * a) : this.dispX) - 0x02E3;
+      var topY = curDispY - 100;
+
+      if (width === SRC_W && height === SRC_H) {
+        if (this.fadeVbl < 50) {
+          var bgPx = this.bgPixels;
+          var bgPal = this.bgPal;
+          for (var i = 0; i < SRC_W * SRC_H; i += 4) {
+            outFb[i] = bgPal[bgPx[i]];
+            outFb[i + 1] = bgPal[bgPx[i + 1]];
+            outFb[i + 2] = bgPal[bgPx[i + 2]];
+            outFb[i + 3] = bgPal[bgPx[i + 3]];
+          }
+        } else {
+          if (this.cachedBg43Fade !== 50) {
+            var bgPx = this.bgPixels;
+            var bgCache = this.bg43Cache;
+            var bgPal = this.bgPal;
+            for (var i = 0; i < SRC_W * SRC_H; i++) bgCache[i] = bgPal[bgPx[i]];
+            this.cachedBg43Fade = 50;
+          }
+          outFb.set(this.bg43Cache);
+        }
+        this._stampSphereRows(outFb, SRC_W, leftX, topY, curAxisX, curAxisY, curAxisZ);
+        return;
+      }
+
       var fadeKey = this.fadeVbl < 50 ? this.fadeVbl : 50;
       if (this.cachedBg43Fade !== fadeKey) {
         var bgPx = this.bgPixels;
@@ -4060,15 +4113,6 @@
           bgCache[i] = bgPal[bgPx[i]];
         }
         this.cachedBg43Fade = fadeKey;
-      }
-
-      var leftX = (a > 0 ? Math.round(this.prevDispX + (this.dispX - this.prevDispX) * a) : this.dispX) - 0x02E3;
-      var topY = curDispY - 100;
-
-      if (width === SRC_W && height === SRC_H) {
-        outFb.set(this.bg43Cache);
-        this._stampSphereRows(outFb, SRC_W, leftX, topY, curAxisX, curAxisY, curAxisZ);
-        return;
       }
 
       var canvas = this.canvas;
