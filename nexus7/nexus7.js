@@ -16604,6 +16604,7 @@
       var prevLoopStage = '';
       var endWakeDisabled = false;
       var endYearActivated = false;
+      var END_EASTEREGG_MIN_MS = 300000; // 5 minutes minimum on End Screen
       var endStageEnteredWallMs = 0;
       var endPrevRafMs = 0;
       var endThrottledFrames = 0;
@@ -16649,7 +16650,7 @@
             try {
               var parsed = JSON.parse(msg);
               if (parsed && parsed.state === 'Active') {
-                if (endWakeDisabled && (Date.now() - endStageEnteredWallMs) >= 10000) {
+                if (endWakeDisabled && (Date.now() - endStageEnteredWallMs) >= END_EASTEREGG_MIN_MS) {
                   activateEndYearEasterEgg('webos');
                 }
                 b.call(
@@ -16815,6 +16816,7 @@
       function activateEndYearEasterEgg(reason) {
         if (!endWakeDisabled || endYearActivated) return;
         if (engine.prevStage !== 'part14_end') return;
+        if ((Date.now() - endStageEnteredWallMs) < END_EASTEREGG_MIN_MS) return;
         endYearActivated = true;
         stopEndWatchTimer();
         clearEndYearGlitch();
@@ -16864,10 +16866,10 @@
             var tW = Date.now();
             var timerGap = tW - endLastWatchWallMs;
             endLastWatchWallMs = tW;
-            if ((tW - endStageEnteredWallMs) < 15000) return;
+            if ((tW - endStageEnteredWallMs) < END_EASTEREGG_MIN_MS) return;
             if (timerGap >= 8500) {
               activateEndYearEasterEgg('sleep-gap');
-            } else if ((tW - Math.max(endStageEnteredWallMs, endLastUserActivityWallMs)) >= 125000) {
+            } else if ((tW - Math.max(endStageEnteredWallMs, endLastUserActivityWallMs)) >= END_EASTEREGG_MIN_MS) {
               activateEndYearEasterEgg('idle');
             }
           }, 4000);
@@ -16905,7 +16907,7 @@
 
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') {
-          if (endWakeDisabled && !endYearActivated && (Date.now() - endStageEnteredWallMs) >= 15000) {
+          if (endWakeDisabled && !endYearActivated && (Date.now() - endStageEnteredWallMs) >= END_EASTEREGG_MIN_MS) {
             activateEndYearEasterEgg('visibility-hidden');
           }
         } else if (document.visibilityState === 'visible') {
@@ -16916,7 +16918,7 @@
       });
 
       window.addEventListener('pagehide', function () {
-        if (endWakeDisabled && !endYearActivated && (Date.now() - endStageEnteredWallMs) >= 15000) {
+        if (endWakeDisabled && !endYearActivated && (Date.now() - endStageEnteredWallMs) >= END_EASTEREGG_MIN_MS) {
           activateEndYearEasterEgg('pagehide');
         }
       });
@@ -16926,7 +16928,7 @@
         if (
           endWakeDisabled &&
           !endYearActivated &&
-          (tNow - endStageEnteredWallMs) >= 15000 &&
+          (tNow - endStageEnteredWallMs) >= END_EASTEREGG_MIN_MS &&
           (tNow - endLastUserActivityWallMs) >= 12000
         ) {
           activateEndYearEasterEgg('blur');
@@ -17462,7 +17464,7 @@
           var rGap = endPrevRafMs ? (rNow - endPrevRafMs) : 0;
           endPrevRafMs = rNow;
           var wNow = Date.now();
-          if ((wNow - endStageEnteredWallMs) >= 15000) {
+          if ((wNow - endStageEnteredWallMs) >= END_EASTEREGG_MIN_MS) {
             if (rGap >= 650) {
               endThrottledFrames++;
               if (endThrottledFrames >= 2 || rGap >= 2500) {
@@ -17470,7 +17472,7 @@
               }
             } else {
               endThrottledFrames = 0;
-              if ((wNow - Math.max(endStageEnteredWallMs, endLastUserActivityWallMs)) >= 125000) {
+              if ((wNow - Math.max(endStageEnteredWallMs, endLastUserActivityWallMs)) >= END_EASTEREGG_MIN_MS) {
                 activateEndYearEasterEgg('idle');
               }
             }
