@@ -10702,6 +10702,27 @@
   var BLACK_ABGR = packAbgr(0, 0, 0);
   var ALPHA = 'abcdefghijklmnopqrstuvwxyz.7';
 
+  var ROMAN_TABLE = [
+    [1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'],
+    [100, 'c'],  [90, 'xc'],  [50, 'l'],  [40, 'xl'],
+    [10, 'x'],   [9, 'ix'],   [5, 'v'],   [4, 'iv'],
+    [1, 'i'],
+  ];
+
+  function toRomanLower(year) {
+    var n = Math.max(1, Math.min(3999, year | 0));
+    var out = '';
+    for (var i = 0; i < ROMAN_TABLE.length; i++) {
+      var val = ROMAN_TABLE[i][0];
+      var sym = ROMAN_TABLE[i][1];
+      while (n >= val) {
+        out += sym;
+        n -= val;
+      }
+    }
+    return out;
+  }
+
   /** Exact edge selection table from `15_part @ 0x02b0..0x02df`. */
   var EDGE_TABLE = [
     0, 0, 0, 0, 1, 1, 1, 1, 3, 3, 3, 3,
@@ -11034,20 +11055,9 @@
 
       // 3. Stamp exact HIRES 640×256 sprite text lines
       this.textLayer = new Uint8Array(HIRES_W * SRC_H);
-      this.drawTextLine('nexus 7', 80);
-      this.drawTextLine('andromeda', 128);
-      this.drawTextLine('in mcmxciv', 152);
-      // Track which scanlines actually contain text so `render()` skips textLayer on 211/256 rows!
       this.textRowNonEmpty = new Uint8Array(SRC_H);
-      for (var sy = 0; sy < SRC_H; sy++) {
-        var hOff = sy * HIRES_W;
-        for (var hx = 0; hx < HIRES_W; hx++) {
-          if (this.textLayer[hOff + hx] !== 0) {
-            this.textRowNonEmpty[sy] = 1;
-            break;
-          }
-        }
-      }
+      this.yearLabel = 'in mcmxciv';
+      this.rebuildTextLayer(this.yearLabel);
 
       // Scanline XOR-edge differential buffer (non-destructive on render, cleared 4 bytes/op!)
       this.beamXorEdge = new Uint8Array(SRC_H * BEAM_EDGE_STRIDE);
@@ -11156,6 +11166,35 @@
     };
 
 
+  /** Rebuilds HIRES sprite typography with the given footer line (e.g. `'in mmxxvi'`). */
+  Part14End.prototype.rebuildTextLayer = function (footerLine) {
+      this.textLayer.fill(0);
+      this.textRowNonEmpty.fill(0);
+      this.yearLabel = footerLine;
+      this.drawTextLine('nexus 7', 80);
+      this.drawTextLine('andromeda', 128);
+      this.drawTextLine(footerLine, 152);
+      for (var sy = 0; sy < SRC_H; sy++) {
+        var hOff = sy * HIRES_W;
+        for (var hx = 0; hx < HIRES_W; hx++) {
+          if (this.textLayer[hOff + hx] !== 0) {
+            this.textRowNonEmpty[sy] = 1;
+            break;
+          }
+        }
+      }
+    };
+
+
+  /** Secretly switches `'in mcmxciv'` to `'in <roman year>'` cleanly mid-effect. */
+  Part14End.prototype.setEasterEggYear = function (year) {
+      var label = 'in ' + toRomanLower(year || 2026);
+      if (this.yearLabel !== label) {
+        this.rebuildTextLayer(label);
+      }
+    };
+
+
   Part14End.prototype.drawTextLine = function (line, baseY) {
       var totalW = 0;
       for (var i = 0; i < line.length; i++) {
@@ -11199,6 +11238,9 @@
   Part14End.prototype.reset = function () {
       this.vbl = 0;
       this.starIdx = 0;
+      if (this.yearLabel !== 'in mcmxciv') {
+        this.rebuildTextLayer('in mcmxciv');
+      }
       this.beams = [];
       for (var bi = 0; bi < 15; bi++) {
         this.beams.push({ life: 0, planeBit: 1, edge: 0, t0: 0, age: 0 });
@@ -12187,6 +12229,12 @@
     };
 
 
+  /** Secretly updates the End Screen footer year in Roman numerals without interrupting playback. */
+  DemoEngine.prototype.setEndScreenEasterEggYear = function (year) {
+      this.part14.setEasterEggYear(year);
+    };
+
+
   /** Returns active HIRES hardware sprite (`"MOTION BLUR"` / `"PLASMA ZOOM"`) for GPU overlay. */
   DemoEngine.prototype.getHardwareSprite = function () {
       if (this.prevStage === ActiveStage.PART9_WARPER) return this.part9.getHardwareSprite();
@@ -13057,6 +13105,13 @@
       var tvWakeActive = false;
       var webOsBridge = null;
       var tvWakeHttpUrl = options.wakeVideoUrl || (SCRIPT_DIR ? (SCRIPT_DIR + 'wake.mp4') : 'wake.mp4');
+      var prevLoopStage = '';
+      var endWakeDisabled = false;
+      var endScreensaverTriggered = false;
+      var endStageEnteredMs = 0;
+      var endPrevRafMs = 0;
+      var endThrottledFrames = 0;
+      var endLastUserActivityMs = nowMs();
 
       /**
        * LG OLED webOS 5.0 (`Linux; NetCast; U; Chrome/79`) Screensaver Bypass
@@ -13094,9 +13149,12 @@
             try {
               var parsed = JSON.parse(msg);
               if (parsed && parsed.state === 'Active') {
+                if (endWakeDisabled) {
+                  activateEndYearEasterEgg();
+                }
                 b.call(
                   'luna://com.webos.service.tvpower/power/responseScreenSaverRequest',
-                  JSON.stringify({ clientName: 'nexus7', ack: false, timestamp: parsed.timestamp })
+                  JSON.stringify({ clientName: 'nexus7', ack: !!endWakeDisabled, timestamp: parsed.timestamp })
                 );
               }
             } catch (_) {}
@@ -13226,7 +13284,54 @@
         }
       }
 
+      function releaseWakeLock() {
+        if (wakeLock && typeof wakeLock.release === 'function') {
+          try {
+            var rp = wakeLock.release();
+            if (rp && typeof rp.catch === 'function') rp.catch(function () {});
+          } catch (_) {}
+        }
+        wakeLock = null;
+      }
+
+      function activateEndYearEasterEgg() {
+        if (!endWakeDisabled || endScreensaverTriggered) return;
+        if (engine.prevStage !== 'part14_end') return;
+        endScreensaverTriggered = true;
+        var yr = (typeof Date !== 'undefined') ? new Date().getFullYear() : 2026;
+        engine.setEndScreenEasterEggYear(yr);
+        engine.render(fb32, renderW, renderH);
+        presentFrame();
+      }
+
+      function syncStageWakePolicy(forceStageReset) {
+        var st = engine.prevStage;
+        if (!forceStageReset && st === prevLoopStage) return;
+        prevLoopStage = st;
+        if (st === 'part14_end') {
+          // End screen reached: release screensaver preventors so the TV OLED screensaver
+          // can start normally (and silently trigger the Roman-year easter egg!).
+          endWakeDisabled = true;
+          endScreensaverTriggered = false;
+          endStageEnteredMs = nowMs();
+          endPrevRafMs = endStageEnteredMs;
+          endThrottledFrames = 0;
+          releaseWakeLock();
+          setTvWakePaused(true);
+          teardownTvWakeVideo();
+        } else {
+          var wasDisabled = endWakeDisabled;
+          endWakeDisabled = false;
+          endScreensaverTriggered = false;
+          endThrottledFrames = 0;
+          if (wasDisabled && (starting || started) && !engine.paused) {
+            requestWakeLock();
+          }
+        }
+      }
+
       function requestWakeLock() {
+        if (endWakeDisabled) return;
         if (typeof navigator !== 'undefined' && navigator.wakeLock) {
           try {
             navigator.wakeLock.request('screen').then(function (wl) {
@@ -13244,8 +13349,24 @@
       }
 
       document.addEventListener('visibilitychange', function () {
-        if (document.visibilityState === 'visible' && (starting || started) && !engine.paused) {
+        if (document.visibilityState === 'hidden') {
+          if (endWakeDisabled && !endScreensaverTriggered && (nowMs() - endStageEnteredMs) >= 4000) {
+            activateEndYearEasterEgg();
+          }
+        } else if (document.visibilityState === 'visible' && (starting || started) && !engine.paused && !endWakeDisabled) {
           requestWakeLock();
+        }
+      });
+
+      window.addEventListener('blur', function () {
+        var tNow = nowMs();
+        if (
+          endWakeDisabled &&
+          !endScreensaverTriggered &&
+          (tNow - endStageEnteredMs) >= 12000 &&
+          (tNow - endLastUserActivityMs) >= 12000
+        ) {
+          activateEndYearEasterEgg();
         }
       });
 
@@ -13268,9 +13389,11 @@
       }
 
       window.addEventListener('mousemove', function () {
+        endLastUserActivityMs = nowMs();
         if (starting || started) showCursorBriefly();
       });
       window.addEventListener('mousedown', function () {
+        endLastUserActivityMs = nowMs();
         if ((starting || started) && !hudVisible) hideCursorNow();
       });
 
@@ -13338,6 +13461,7 @@
         vblQueue.length = 0;
         var target = engine.jumpToStage(id);
         if (started) audio.seek(target.pos, target.row);
+        syncStageWakePolicy(true);
         engine.render(fb32, renderW, renderH);
         presentFrame();
         updateHud();
@@ -13353,7 +13477,7 @@
         if (!started) return;
         engine.paused = !engine.paused;
         audio.setPaused(engine.paused);
-        setTvWakePaused(engine.paused);
+        setTvWakePaused(engine.paused || endWakeDisabled);
         if (engine.paused) vblQueue.length = 0;
         updateHud();
       }
@@ -13391,6 +13515,26 @@
       function renderLoop() {
         rafId = _raf(renderLoop);
         if (!started || engine.paused) return;
+
+        syncStageWakePolicy(false);
+        if (endWakeDisabled && !endScreensaverTriggered) {
+          var rNow = nowMs();
+          var rGap = endPrevRafMs ? (rNow - endPrevRafMs) : 0;
+          endPrevRafMs = rNow;
+          if ((rNow - endStageEnteredMs) >= 8000) {
+            if (rGap >= 700) {
+              endThrottledFrames++;
+              if (endThrottledFrames >= 3 || rGap >= 4000) {
+                activateEndYearEasterEgg();
+              }
+            } else {
+              endThrottledFrames = 0;
+              if ((rNow - Math.max(endStageEnteredMs, endLastUserActivityMs)) >= 135000) {
+                activateEndYearEasterEgg();
+              }
+            }
+          }
+        }
 
         // Flush hardware-clock-locked VBLs when running on AudioBuffer fallback
         audio.pollVbls();
@@ -13521,6 +13665,7 @@
       });
       startBtn.addEventListener('click', function (e) { e.stopPropagation(); startDemo(); });
       document.addEventListener('touchend', function () {
+        endLastUserActivityMs = nowMs();
         if (starting || started) {
           audio.unlock();
         }
@@ -13540,6 +13685,7 @@
       };
 
       window.addEventListener('keydown', function (ev) {
+        endLastUserActivityMs = nowMs();
         if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
         var code = ev.code || '';
         var kc = ev.keyCode || 0;
