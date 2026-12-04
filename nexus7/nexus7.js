@@ -4694,6 +4694,7 @@
   var SRC_H = 256;
   var BUF_W = 336;
   var BUF_X_OFF = 16;
+  var MAX_ROW_EDGES = 64;
 
   var CRACK_PTS = [
     [160, 0], [190, 32], [158, 64], [147, 96], [166, 128],
@@ -4818,6 +4819,16 @@
       this.wideEdgeBits = null;
       this.wideBeamMask = null;
       this.wideBgPixels = null;
+      this.wideBgSlots = null;
+      this.rowEdgeCount = new Uint8Array(SRC_H);
+      this.rowEdgeXor = new Uint8Array(SRC_H);
+      this.rowEdgeX = new Int16Array(SRC_H * MAX_ROW_EDGES);
+      this.rowEdgeBit = new Uint8Array(SRC_H * MAX_ROW_EDGES);
+      this.miniCol0 = new Uint32Array(8);
+      this.miniCol1 = new Uint32Array(8);
+      this.miniCol2 = new Uint32Array(8);
+      this.miniMid = new Uint32Array(8);
+      this.lastMaskAlpha = -1;
       this.prng = new Uint16Array(4);
       this.beams = [];
       for (var bi = 0; bi < 18; bi++) {
@@ -4858,10 +4869,11 @@
       this.snapCount = 0;
       this.maskDirty43 = false;
       this.maskDirtyWide = false;
+      this.lastMaskAlpha = -1;
       this.edgeBits.fill(0);
       this.beamMask.fill(0);
-      if (this.wideEdgeBits) this.wideEdgeBits.fill(0);
-      if (this.wideBeamMask) this.wideBeamMask.fill(0);
+      this.rowEdgeCount.fill(0);
+      this.rowEdgeXor.fill(0);
       this.canvas.fill(packAbgr(0, 0, 0));
       this._updatePalette();
     };
@@ -4869,17 +4881,22 @@
 
   Part06Crack.prototype._ensureWideBufs = function (loW, hires = false) {
       var maskW = hires ? (loW << 1) : loW;
-      if (this.wideBufLoW === loW && this.wideMaskW === maskW && this.wideEdgeBits) return;
+      if (this.wideBufLoW === loW && this.wideMaskW === maskW && this.wideBgSlots) return;
       this.wideBufLoW = loW;
       this.wideMaskW = maskW;
-      var xOff = hires ? (BUF_X_OFF << 1) : BUF_X_OFF;
-      this.wideEdgeBits = new Uint8Array(SRC_H * (maskW + xOff));
-      this.wideBeamMask = new Uint8Array(maskW * SRC_H);
-      this.wideBgPixels = getWideBg(this.bgPixels, 'part04', loW);
+      var wideBg = getWideBg(this.bgPixels, 'part04', loW);
+      this.wideBgPixels = wideBg;
+      var slots = new Uint8Array(loW * SRC_H);
+      var slotLut = BG_SLOT_LUT;
+      for (var i = 0; i < loW * SRC_H; i++) {
+        slots[i] = slotLut[wideBg[i]];
+      }
+      this.wideBgSlots = slots;
+      this.maskDirtyWide = true;
     };
 
 
-  Part06Crack.prototype._plotWideXorEdge = function (plane, wideBufW, x0In, y0In, x1In, y1In) {
+  Part06Crack.prototype._plotWideXorEdge = function (plane, xOff, wideBufW, x0In, y0In, x1In, y1In) {
       var wideMaxX = wideBufW - 1;
       var x0 = clamp(x0In, 0, wideMaxX);
       var y0 = clamp(y0In, 0, SRC_H - 1);
@@ -4893,26 +4910,49 @@
       if (dy <= 0) return;
 
       var bit = 1 << plane;
-      var buf = this.wideEdgeBits;
+      var cntArr = this.rowEdgeCount;
+      var xorArr = this.rowEdgeXor;
+      var exArr = this.rowEdgeX;
+      var ebArr = this.rowEdgeBit;
       var stepFp = divTrunc((x1 - x0) << 16, dy);
       var xFp = x0 << 16;
       for (var y = y0; y < y1; y++) {
         xFp = (xFp + stepFp) | 0;
-        var xi = clamp(xFp >> 16, 0, wideMaxX);
-        buf[y * wideBufW + xi] ^= bit;
+        var col = clamp(xFp >> 16, 0, wideMaxX) - xOff;
+        if (col > 0) {
+          var c = cntArr[y];
+          if (c < MAX_ROW_EDGES) {
+            var base = y * MAX_ROW_EDGES + c;
+            exArr[base] = col;
+            ebArr[base] = bit;
+            cntArr[y] = c + 1;
+            xorArr[y] ^= bit;
+          }
+        }
       }
     };
 
 
-  Part06Crack.prototype._plotWideRightBorderEdge = function (plane, wideBufW, y0In, y1In) {
+  Part06Crack.prototype._plotWideRightBorderEdge = function (plane, xOff, wideBufW, y0In, y1In) {
       var y0 = clamp(y0In, 0, SRC_H - 1);
       var y1 = clamp(y1In, 0, SRC_H - 1);
       if (y0 > y1) { var t = y0; y0 = y1; y1 = t; }
+      var col = (wideBufW - 1) - xOff;
+      if (col <= 0) return;
       var bit = 1 << plane;
-      var buf = this.wideEdgeBits;
-      var wideMaxX = wideBufW - 1;
+      var cntArr = this.rowEdgeCount;
+      var xorArr = this.rowEdgeXor;
+      var exArr = this.rowEdgeX;
+      var ebArr = this.rowEdgeBit;
       for (var y = y0; y < y1; y++) {
-        buf[y * wideBufW + wideMaxX] ^= bit;
+        var c = cntArr[y];
+        if (c < MAX_ROW_EDGES) {
+          var base = y * MAX_ROW_EDGES + c;
+          exArr[base] = col;
+          ebArr[base] = bit;
+          cntArr[y] = c + 1;
+          xorArr[y] ^= bit;
+        }
       }
     };
 
@@ -5097,7 +5137,15 @@
       var ox = (hires ? 320 : 160) + padX;
       var oy = 128;
 
-      if (alpha > 0 && alpha < 1 && this.hasPrevCrack) {
+      var useInterp = alpha > 0 && alpha < 1 && this.hasPrevCrack;
+      if (!useInterp && !this.maskDirtyWide && this.lastMaskAlpha === 0) {
+        return;
+      }
+
+      this.rowEdgeCount.fill(0);
+      this.rowEdgeXor.fill(0);
+
+      if (useInterp) {
         var beams = this.beams;
         for (var i = 0; i < 18; i++) {
           var bm = beams[i];
@@ -5120,17 +5168,18 @@
           this._castRayToWide(wpLoX, pLoY, ox, oy, wideMaxX);
           var wqLoX = rayQx, wqLoY = rayQy;
 
-          this._plotWideXorEdge(pl, wideBufW, wpLoX, pLoY, wpHiX, pHiY);
-          this._plotWideXorEdge(pl, wideBufW, wpHiX, pHiY, wqHiX, wqHiY);
-          this._plotWideXorEdge(pl, wideBufW, wqLoX, wqLoY, wpLoX, pLoY);
+          this._plotWideXorEdge(pl, xOff, wideBufW, wpLoX, pLoY, wpHiX, pHiY);
+          this._plotWideXorEdge(pl, xOff, wideBufW, wpHiX, pHiY, wqHiX, wqHiY);
+          this._plotWideXorEdge(pl, xOff, wideBufW, wqLoX, wqLoY, wpLoX, pLoY);
           if (wqLoX === wideMaxX || wqHiX === wideMaxX) {
-            this._plotWideRightBorderEdge(pl, wideBufW, wqLoY, wqHiY);
+            this._plotWideRightBorderEdge(pl, xOff, wideBufW, wqLoY, wqHiY);
           }
         }
         this.maskDirtyWide = true;
+        this.lastMaskAlpha = alpha;
       } else {
-        if (!this.maskDirtyWide) return;
         this.maskDirtyWide = false;
+        this.lastMaskAlpha = 0;
         var sc = this.snapCount;
         var snapPlane = this.snapPlane;
         var snapPLoX = this.snapPLoX;
@@ -5149,31 +5198,34 @@
           this._castRayToWide(wpLoX, pLoY, ox, oy, wideMaxX);
           var wqLoX = rayQx, wqLoY = rayQy;
 
-          this._plotWideXorEdge(pl, wideBufW, wpLoX, pLoY, wpHiX, pHiY);
-          this._plotWideXorEdge(pl, wideBufW, wpHiX, pHiY, wqHiX, wqHiY);
-          this._plotWideXorEdge(pl, wideBufW, wqLoX, wqLoY, wpLoX, pLoY);
+          this._plotWideXorEdge(pl, xOff, wideBufW, wpLoX, pLoY, wpHiX, pHiY);
+          this._plotWideXorEdge(pl, xOff, wideBufW, wpHiX, pHiY, wqHiX, wqHiY);
+          this._plotWideXorEdge(pl, xOff, wideBufW, wqLoX, wqLoY, wpLoX, pLoY);
           if (wqLoX === wideMaxX || wqHiX === wideMaxX) {
-            this._plotWideRightBorderEdge(pl, wideBufW, wqLoY, wqHiY);
+            this._plotWideRightBorderEdge(pl, xOff, wideBufW, wqLoY, wqHiY);
           }
         }
       }
 
-      var wMask = this.wideBeamMask;
-      var wBuf = this.wideEdgeBits;
+      // Sort each row's sparse edge crossings ascending by X (0..maskW-1)
+      var cntArr = this.rowEdgeCount;
+      var exArr = this.rowEdgeX;
+      var ebArr = this.rowEdgeBit;
       for (var y = 0; y < SRC_H; y++) {
-        var eBase = y * wideBufW;
-        var mBase = y * maskW;
-        var fill = 0;
-        for (var x = wideBufW - 1; x >= xOff; x--) {
-          var e = wBuf[eBase + x];
-          wMask[mBase + (x - xOff)] = fill;
-          if (e !== 0) {
-            fill ^= e;
-            wBuf[eBase + x] = 0;
+        var n = cntArr[y];
+        if (n <= 1) continue;
+        var base = y * MAX_ROW_EDGES;
+        for (var i = 1; i < n; i++) {
+          var kx = exArr[base + i];
+          var kb = ebArr[base + i];
+          var j = i - 1;
+          while (j >= 0 && exArr[base + j] > kx) {
+            exArr[base + j + 1] = exArr[base + j];
+            ebArr[base + j + 1] = ebArr[base + j];
+            j--;
           }
-        }
-        for (var x = xOff - 1; x >= 0; x--) {
-          if (wBuf[eBase + x] !== 0) wBuf[eBase + x] = 0;
+          exArr[base + j + 1] = kx;
+          ebArr[base + j + 1] = kb;
         }
       }
     };
@@ -5284,8 +5336,22 @@
         this.wideEnabled = true;
         this.wideLoW = loW;
         this._buildMaskWide(loW, padLo, wt.hires, a);
-        var wBg = this.wideBgPixels;
-        var wMask = this.wideBeamMask;
+        var wSlots = this.wideBgSlots;
+        var cntArr = this.rowEdgeCount;
+        var xorArr = this.rowEdgeXor;
+        var exArr = this.rowEdgeX;
+        var ebArr = this.rowEdgeBit;
+        var mCol0 = this.miniCol0;
+        var mCol1 = this.miniCol1;
+        var mCol2 = this.miniCol2;
+        var mMid = this.miniMid;
+        for (var m = 0; m < 8; m++) {
+          var baseOff = ((m & 6) << 2) + (m & 1) * 3;
+          mCol0[m] = pal[baseOff];
+          mCol1[m] = pal[baseOff + 1];
+          mCol2[m] = pal[baseOff + 2];
+          mMid[m] = pal[((m & 6) << 2) + 6 + (m & 1)];
+        }
 
         if (!wt.hires) {
           var sep = Math.round(curProg * 0.125);
@@ -5298,33 +5364,56 @@
             var leftEnd = leftEdge < 0 ? 0 : (leftEdge > loW ? loW : leftEdge);
             var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > loW ? loW : rightEdge + 1);
             var leftSolidEnd = sep > 0 ? Math.min(leftEnd, loW - sep) : leftEnd;
-
-            var wx = 0;
-            for (; wx < leftSolidEnd; wx++) {
-              var bm = wMask[wRowBase + wx];
-              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[wRowBase + wx + sep]]];
-            }
-            for (; wx < leftEnd; wx++) {
-              var bm = wMask[wRowBase + wx];
-              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
-            }
-            for (; wx < midEnd; wx++) {
-              var bm = wMask[wRowBase + wx];
-              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + 6 + (bm & 1)];
-            }
             var rightBgStart = Math.max(midEnd, sep);
-            for (; wx < rightBgStart && wx < loW; wx++) {
-              var bm = wMask[wRowBase + wx];
-              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
-            }
-            for (; wx < loW; wx++) {
-              var bm = wMask[wRowBase + wx];
-              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[wRowBase + wx - sep]]];
+
+            var nEdge = cntArr[y];
+            var eBase = y * MAX_ROW_EDGES;
+            var bm = xorArr[y];
+            var ei = 0;
+            var wx = 0;
+            while (wx < loW) {
+              var nextEdge = ei < nEdge ? exArr[eBase + ei] : loW;
+              var segEnd = nextEdge < loW ? nextEdge : loW;
+              if (wx < segEnd) {
+                var c0 = mCol0[bm], c1 = mCol1[bm], c2 = mCol2[bm], mc = mMid[bm];
+                var x = wx;
+                if (x < leftSolidEnd) {
+                  var end0 = segEnd < leftSolidEnd ? segEnd : leftSolidEnd;
+                  for (; x < end0; x++) {
+                    var s = wSlots[wRowBase + x + sep];
+                    outFb[wRowBase + x] = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                  }
+                }
+                if (x < leftEnd && x < segEnd) {
+                  var end1 = segEnd < leftEnd ? segEnd : leftEnd;
+                  outFb.fill(c1, wRowBase + x, wRowBase + end1);
+                  x = end1;
+                }
+                if (x < midEnd && x < segEnd) {
+                  var end2 = segEnd < midEnd ? segEnd : midEnd;
+                  outFb.fill(mc, wRowBase + x, wRowBase + end2);
+                  x = end2;
+                }
+                if (x < rightBgStart && x < segEnd) {
+                  var end3 = segEnd < rightBgStart ? segEnd : rightBgStart;
+                  outFb.fill(c1, wRowBase + x, wRowBase + end3);
+                  x = end3;
+                }
+                if (x < segEnd) {
+                  for (; x < segEnd; x++) {
+                    var s = wSlots[wRowBase + x - sep];
+                    outFb[wRowBase + x] = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                  }
+                }
+              }
+              wx = segEnd;
+              while (ei < nEdge && exArr[eBase + ei] === wx) {
+                bm ^= ebArr[eBase + ei++];
+              }
             }
           }
         } else {
-          // Native HIRES widescreen (`hiW = loW * 2`): 0.5 LoRes-px precision on crack edges,
-          // sliding halves (`sepHi`), and sub-VBL volumetric light beams at 60/120 Hz!
+          // Native HIRES widescreen (`hiW = loW * 2`): sparse scanline beam spans + 2px-paired wBgSlots
           var hiW = loW << 1;
           var padHi = padLo << 1;
           var sepHi = Math.round(curProg * 0.25);
@@ -5339,28 +5428,79 @@
             var leftEnd = leftEdge < 0 ? 0 : (leftEdge > hiW ? hiW : leftEdge);
             var midEnd = rightEdge + 2 < leftEnd ? leftEnd : (rightEdge + 2 > hiW ? hiW : rightEdge + 2);
             var leftSolidEnd = sepHi > 0 ? Math.min(leftEnd, hiW - sepHi) : leftEnd;
-
-            var hx = 0;
-            for (; hx < leftSolidEnd; hx++) {
-              var bm = wMask[rowBase + hx];
-              outFb[rowBase + hx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[bgRowBase + ((hx + sepHi) >>> 1)]]];
-            }
-            for (; hx < leftEnd; hx++) {
-              var bm = wMask[rowBase + hx];
-              outFb[rowBase + hx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
-            }
-            for (; hx < midEnd; hx++) {
-              var bm = wMask[rowBase + hx];
-              outFb[rowBase + hx] = pal[((bm & 6) << 2) + 6 + (bm & 1)];
-            }
             var rightBgStart = Math.max(midEnd, sepHi > sepMax ? sepMax : sepHi);
-            for (; hx < rightBgStart && hx < hiW; hx++) {
-              var bm = wMask[rowBase + hx];
-              outFb[rowBase + hx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
-            }
-            for (; hx < hiW; hx++) {
-              var bm = wMask[rowBase + hx];
-              outFb[rowBase + hx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[bgRowBase + ((hx - sepHi) >>> 1)]]];
+
+            var nEdge = cntArr[y];
+            var eBase = y * MAX_ROW_EDGES;
+            var bm = xorArr[y];
+            var ei = 0;
+            var hx = 0;
+            while (hx < hiW) {
+              var nextEdge = ei < nEdge ? exArr[eBase + ei] : hiW;
+              var segEnd = nextEdge < hiW ? nextEdge : hiW;
+              if (hx < segEnd) {
+                var c0 = mCol0[bm], c1 = mCol1[bm], c2 = mCol2[bm], mc = mMid[bm];
+                var x = hx;
+                if (x < leftSolidEnd) {
+                  var end0 = segEnd < leftSolidEnd ? segEnd : leftSolidEnd;
+                  if (((x + sepHi) & 1) !== 0 && x < end0) {
+                    var s = wSlots[bgRowBase + ((x + sepHi) >>> 1)];
+                    outFb[rowBase + x] = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                    x++;
+                  }
+                  var end0Pair = end0 - 1;
+                  var bi = bgRowBase + ((x + sepHi) >>> 1);
+                  for (; x < end0Pair; x += 2, bi++) {
+                    var s = wSlots[bi];
+                    var col = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                    outFb[rowBase + x] = col;
+                    outFb[rowBase + x + 1] = col;
+                  }
+                  if (x < end0) {
+                    var s = wSlots[bi];
+                    outFb[rowBase + x] = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                    x++;
+                  }
+                }
+                if (x < leftEnd && x < segEnd) {
+                  var end1 = segEnd < leftEnd ? segEnd : leftEnd;
+                  outFb.fill(c1, rowBase + x, rowBase + end1);
+                  x = end1;
+                }
+                if (x < midEnd && x < segEnd) {
+                  var end2 = segEnd < midEnd ? segEnd : midEnd;
+                  outFb.fill(mc, rowBase + x, rowBase + end2);
+                  x = end2;
+                }
+                if (x < rightBgStart && x < segEnd) {
+                  var end3 = segEnd < rightBgStart ? segEnd : rightBgStart;
+                  outFb.fill(c1, rowBase + x, rowBase + end3);
+                  x = end3;
+                }
+                if (x < segEnd) {
+                  if (((x - sepHi) & 1) !== 0 && x < segEnd) {
+                    var s = wSlots[bgRowBase + ((x - sepHi) >>> 1)];
+                    outFb[rowBase + x] = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                    x++;
+                  }
+                  var end4Pair = segEnd - 1;
+                  var bi = bgRowBase + ((x - sepHi) >>> 1);
+                  for (; x < end4Pair; x += 2, bi++) {
+                    var s = wSlots[bi];
+                    var col = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                    outFb[rowBase + x] = col;
+                    outFb[rowBase + x + 1] = col;
+                  }
+                  if (x < segEnd) {
+                    var s = wSlots[bi];
+                    outFb[rowBase + x] = s === 0 ? c0 : (s === 1 ? c1 : c2);
+                  }
+                }
+              }
+              hx = segEnd;
+              while (ei < nEdge && exArr[eBase + ei] === hx) {
+                bm ^= ebArr[eBase + ei++];
+              }
             }
           }
         }
@@ -6700,7 +6840,8 @@
       var sx = x0 < x1 ? 1 : -1;
       var sy = y0 < y1 ? 1 : -1;
       var err = dx + dy;
-      for (var steps = 0; steps < 640; steps++) {
+      var maxSteps = fbW + SRC_H;
+      for (var steps = 0; steps < maxSteps; steps++) {
         if (x0 >= 0 && x0 < fbW && y0 >= 0 && y0 < SRC_H) {
           fb[y0 * fbW + x0] |= shade;
         }
@@ -6709,6 +6850,38 @@
         if (e2 >= dy) { err += dy; x0 += sx; }
         if (e2 <= dx) { err += dx; y0 += sy; }
       }
+    };
+
+
+  /** Liang-Barsky clips segment `(x0, y0)-(x1, y1)` against `[0..fbW-1] x [0..SRC_H-1]` and rasterizes. */
+  Part08Void.prototype._clipDrawBoltW = function (fb, fbW, x0, y0, x1, y1, shade) {
+      var maxX = fbW - 1;
+      var maxY = SRC_H - 1;
+      var dx = x1 - x0;
+      var dy = y1 - y0;
+      var t0 = 0;
+      var t1 = 1;
+      var p = [-dx, dx, -dy, dy];
+      var q = [x0, maxX - x0, y0, maxY - y0];
+      for (var i = 0; i < 4; i++) {
+        if (p[i] === 0) {
+          if (q[i] < 0) return;
+        } else {
+          var r = q[i] / p[i];
+          if (p[i] < 0) {
+            if (r > t1) return;
+            if (r > t0) t0 = r;
+          } else {
+            if (r < t0) return;
+            if (r < t1) t1 = r;
+          }
+        }
+      }
+      var cx0 = Math.round(x0 + t0 * dx);
+      var cy0 = Math.round(y0 + t0 * dy);
+      var cx1 = Math.round(x0 + t1 * dx);
+      var cy1 = Math.round(y0 + t1 * dy);
+      this._drawBoltLineW(fb, fbW, cx0, cy0, cx1, cy1, shade);
     };
 
 
@@ -6898,6 +7071,12 @@
       }
 
       this.pbBoltsFb.fill(0);
+      var isWide = this.wideLoW > SRC_W;
+      var clipW = isWide ? this.wideLoW : SRC_W;
+      var halfW = clipW >>> 1;
+      var maxClipX = isWide ? clipW : 316;
+      var maxClipY = isWide ? SRC_H : 255;
+
       for (var bi = 0; bi < NUM_BOLTS; bi++) {
         var b = this.bolts[bi];
         var idx = b.head;
@@ -6912,20 +7091,22 @@
           var xB = b.px[idx], yB = b.py[idx];
 
           if (z <= 11) { hitClip = true; break; }
-          var sx0 = 160 + divTrunc(xA << 6, z);
+          var sx0 = halfW + divTrunc(xA << 6, z);
           var sy0 = 128 + divTrunc(yA << 6, z);
           z -= 11;
           if (z <= 0) { hitClip = true; break; }
-          var sx1 = 160 + divTrunc(xB << 6, z);
+          var sx1 = halfW + divTrunc(xB << 6, z);
           var sy1 = 128 + divTrunc(yB << 6, z);
 
-          if (sx0 < 0 || sx0 >= 316 || sx1 < 0 || sx1 >= 316 ||
-              sy0 < 0 || sy0 >= 256 || sy1 < 0 || sy1 >= 255) {
+          if (sx0 < 0 || sx0 >= maxClipX || sx1 < 0 || sx1 >= maxClipX ||
+              sy0 < 0 || sy0 >= maxClipY || sy1 < 0 || sy1 >= maxClipY) {
             hitClip = true;
             break;
           }
-          segCol++;
-          this._drawBoltLine(sx0, sy0, sx1, sy1, segCol < 7 ? segCol : 7);
+          if (!isWide) {
+            segCol++;
+            this._drawBoltLine(sx0, sy0, sx1, sy1, segCol < 7 ? segCol : 7);
+          }
         }
 
         if (hitClip && !this.pbHidden) {
@@ -6952,7 +7133,7 @@
 
   Part08Void.prototype.render = function (outFb, width, height, alpha = 0) {
       if (this.inPhaseB) {
-        this._renderPhaseB(outFb, width, height);
+        this._renderPhaseB(outFb, width, height, alpha);
         return;
       }
 
@@ -7094,11 +7275,12 @@
     };
 
 
-  Part08Void.prototype._renderPhaseB = function (outFb, width, height) {
+  Part08Void.prototype._renderPhaseB = function (outFb, width, height, alpha = 0) {
       var revealYMax = (this.pbHidden || this.pbRevealedLines === 0)
         ? 0
         : 56 + this.pbRevealedLines * 24;
       var textLayer = this.pbTextLayer;
+      var a = (alpha > 0 && alpha < 1 && !this.pbHidden) ? alpha : 0;
 
       // Native arbitrary-aspect widescreen for Phase B ("Use Your Perception"):
       // Renders all 11 3D zooming lightning bolts across the entire wide screen with centered HIRES text!
@@ -7117,26 +7299,29 @@
           var b = this.bolts[bi];
           var idx = b.head;
           var stopIdx = (b.head + 7) & 7;
-          // Reconstruct live bolt projection from current state (`b.z` was decremented by 3 at end of step)
-          var z = b.z + 3;
+          // Sub-VBL 60/120 Hz forward expansion between VBL `b.z + 3` and `b.z`
+          var z = b.z + 3 - 3 * a;
           var segCol = 0;
           while (idx !== stopIdx) {
             var xA = b.px[idx], yA = b.py[idx];
             idx = (idx + 1) & 7;
             var xB = b.px[idx], yB = b.py[idx];
-            if (z <= 11) break;
-            var sx0 = halfW + divTrunc(xA << 6, z);
-            var sy0 = 128 + divTrunc(yA << 6, z);
+            if (z <= 11.5) break;
+            var sx0 = halfW + (xA * 64) / z;
+            var sy0 = 128 + (yA * 64) / z;
             z -= 11;
-            if (z <= 0) break;
-            var sx1 = halfW + divTrunc(xB << 6, z);
-            var sy1 = 128 + divTrunc(yB << 6, z);
-            if (sx0 < 0 || sx0 >= loW || sx1 < 0 || sx1 >= loW ||
-                sy0 < 0 || sy0 >= SRC_H || sy1 < 0 || sy1 >= SRC_H) {
+            if (z <= 1.0) break;
+            var sx1 = halfW + (xB * 64) / z;
+            var sy1 = 128 + (yB * 64) / z;
+            segCol++;
+            var shade = segCol < 7 ? segCol : 7;
+            if (sx0 >= 0 && sx0 < loW && sx1 >= 0 && sx1 < loW &&
+                sy0 >= 0 && sy0 < SRC_H && sy1 >= 0 && sy1 < SRC_H) {
+              this._drawBoltLineW(wBolts, loW, Math.round(sx0), Math.round(sy0), Math.round(sx1), Math.round(sy1), shade);
+            } else {
+              this._clipDrawBoltW(wBolts, loW, sx0, sy0, sx1, sy1, shade);
               break;
             }
-            segCol++;
-            this._drawBoltLineW(wBolts, loW, sx0, sy0, sx1, sy1, segCol < 7 ? segCol : 7);
           }
         }
 
@@ -13424,8 +13609,6 @@
         case ActiveStage.PART5_GOURAUD: this.part5.render(outFb, width, height, alpha); break;
         case ActiveStage.PART6_CRACK: this.part6.render(outFb, width, height); break;
         case ActiveStage.PART7_BEAMS: this.part7.render(outFb, width, height, alpha); break;
-        case ActiveStage.PART6_CRACK:
-          return this.wideLoW > 320;
         case ActiveStage.PART8_VOID: this.part8.render(outFb, width, height, alpha); break;
         case ActiveStage.PART9_WARPER: this.part9.render(outFb, width, height, alpha); break;
         case ActiveStage.PART10_FLASH: this.part10.render(outFb, width, height); break;
@@ -13549,10 +13732,8 @@
           return this.part6.hasPrevCrack;
         case ActiveStage.PART7_BEAMS:
           return this.part7.hasPrevBeams;
-        case ActiveStage.PART6_CRACK:
-          return this.wideLoW > 320;
         case ActiveStage.PART8_VOID:
-          return !this.part8.inPhaseB && this.part8.hasPrevVoid;
+          return this.part8.inPhaseB ? !this.part8.pbHidden : this.part8.hasPrevVoid;
         case ActiveStage.PART9_WARPER:
           return !this.part9.suppressSprite && this.part9.displayOn &&
             this.part9.sprVisible && this.part9.prevSprVisible &&
