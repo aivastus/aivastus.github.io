@@ -9101,6 +9101,19 @@
       this.lastSphereD5 = 0;
       this.lastSphereCyOff = -33;
       this.lastColorT = 0;
+      this.prevColorT = 0;
+      this.sphereDroppedOff = false;
+      this.prevRawRoll = 0;
+      this.curRawRoll = 0;
+      this.prevRawU = 0;
+      this.curRawU = 0;
+      this.prevRawV = 0;
+      this.curRawV = 0;
+      this.prevLiveEfc = 0x52AC;
+      this.curLiveEfc = 0x52AC;
+      this.hasPrevLiveSurf = false;
+      this._sphLiveColorT = -1;
+      this.liveBanks = new Uint32Array(8 * 32);
       this.sphIdxCache = new Uint16Array(208 * 208);
       this.suppressSphereSprite = false;
       this.sphSpritePixels = new Uint32Array(208 * 208);
@@ -9174,7 +9187,19 @@
       this.prevSphereCxOff = -32;
       this.prevSphereCyOff = -33;
       this.hasPrevSpherePos = false;
+      this.sphereDroppedOff = false;
       this.lastColorT = 0;
+      this.prevColorT = 0;
+      this.prevRawRoll = 0;
+      this.curRawRoll = 0;
+      this.prevRawU = 0;
+      this.curRawU = 0;
+      this.prevRawV = 0;
+      this.curRawV = 0;
+      this.prevLiveEfc = 0x52AC;
+      this.curLiveEfc = 0x52AC;
+      this.hasPrevLiveSurf = false;
+      this._sphLiveColorT = -1;
       this.cachedDispRoll = -1;
       this._sphSpriteSurfGen = -1;
       this._sphSpriteColorT = -1;
@@ -10155,6 +10180,7 @@
 
   Part11Morph.prototype._stepSphereVbl = function () {
       var d5 = this.sphereVbl;
+      this.prevColorT = this.lastColorT;
       this.lastColorT = d5 <= 0xE1 ? 0 : (d5 < 0x102 ? (d5 - 0xE1) * 4 : 128);
 
       var oldD5 = this.lastSphereD5;
@@ -10180,14 +10206,23 @@
         }
       }
       var cyOffRaw = (ySq >> 2) - 32;
-      if (cyOffRaw === 0xA4) {
-        var sp = SPIN_TBL[this.sphereSpinIdx % SPIN_TBL.length];
-        this.sphereDu = sp[0];
-        this.sphereDv = sp[1];
-        this.sphereDroll = sp[2];
-        this.sphereSpinIdx++;
+      if (this.sphereDroppedOff) {
+        cyOffRaw = 0x102;
+      } else {
+        if (cyOffRaw === 0xA4) {
+          var sp = SPIN_TBL[this.sphereSpinIdx % SPIN_TBL.length];
+          this.sphereDu = sp[0];
+          this.sphereDv = sp[1];
+          this.sphereDroll = sp[2];
+          this.sphereSpinIdx++;
+        }
+        if (cyOffRaw >= 0x102) {
+          cyOffRaw = 0x102;
+          if (d5 >= 0x428 && this.sphereYPer === 112) {
+            this.sphereDroppedOff = true;
+          }
+        }
       }
-      if (cyOffRaw > 0x102) cyOffRaw = 0x102;
       this.lastSphereD5 = d5;
       this.lastSphereCyOff = cyOffRaw - 1;
       if (!this.hasPrevSpherePos) {
@@ -10202,11 +10237,14 @@
       }
 
       // Exact `10d @ 0x009a..0x01d0` VBL IRQ updates
-      var rollVbl = this.sphereRoll & 0x7F;
+      var rawRoll = this.sphereRoll;
+      var rollVbl = rawRoll & 0x7F;
       this.sphereRoll = (this.sphereRoll + this.sphereDroll) | 0;
 
-      var uIdx = (this.sphereU & 0xFFE) >> 1;
-      var vIdx = (this.sphereV & 0xFFE) >> 1;
+      var rawU = this.sphereU;
+      var rawV = this.sphereV;
+      var uIdx = (rawU & 0xFFE) >> 1;
+      var vIdx = (rawV & 0xFFE) >> 1;
       this.sphereU = (this.sphereU + this.sphereDu) | 0;
       this.sphereV = (this.sphereV + this.sphereDv) | 0;
 
@@ -10214,7 +10252,28 @@
       var sVVbl = sinQ8(vIdx);
       var efcVbl = 0x52AC + cyOffRaw * 176 + xRaw;
 
-      // 2-VBL double-buffered sphere surface render (`10d @ 0x0044..0x0088`)
+      if (!this.hasPrevLiveSurf) {
+        this.prevRawRoll = rawRoll;
+        this.curRawRoll = rawRoll;
+        this.prevRawU = rawU;
+        this.curRawU = rawU;
+        this.prevRawV = rawV;
+        this.curRawV = rawV;
+        this.prevLiveEfc = efcVbl;
+        this.curLiveEfc = efcVbl;
+        this.hasPrevLiveSurf = true;
+      } else {
+        this.prevRawRoll = this.curRawRoll;
+        this.curRawRoll = rawRoll;
+        this.prevRawU = this.curRawU;
+        this.curRawU = rawU;
+        this.prevRawV = this.curRawV;
+        this.curRawV = rawV;
+        this.prevLiveEfc = this.curLiveEfc;
+        this.curLiveEfc = efcVbl;
+      }
+
+      // 2-VBL double-buffered sphere surface render (`10d @ 0x0044..0x0088`) for 4:3 parity
       if (d5 === 0) {
         this.pendRoll = rollVbl; this.pendSu = sUVbl; this.pendSv = sVVbl; this.pendEfc = efcVbl;
         this.dispRoll = rollVbl; this.dispSu = sUVbl; this.dispSv = sVVbl; this.dispEfc = efcVbl;
@@ -10352,33 +10411,136 @@
    * GPU overlay rendering during Phase B (`14/18 Celtic Swirl Ball`), or `null` otherwise.
    * @param {number} [alpha=0]
    */
+  Part11Morph.prototype._renderLiveSpherePixels = function (rollF, uF, vF, efc, banks) {
+      var rMod = ((rollF % 128) + 128) % 128;
+      var flip180 = rMod < 64;
+      var rot90 = (rMod % 64) < 32;
+      var angRad = ((rMod % 32) * Math.PI) / 64;
+      var sinA = Math.round(Math.sin(angRad) * 256);
+      var cosA = Math.round(Math.cos(angRad) * 256);
+      var sU = Math.round(Math.sin((uF * Math.PI) / 2048) * 256);
+      var sV = Math.round(Math.sin((vF * Math.PI) / 2048) * 256);
+
+      var baseTex = rot90 ? 0 : 64 * 128;
+      var d2Off = rot90
+        ? ((64 - sV) & 127) + (sU << 7)
+        : ((64 + sU) & 127) + (sV << 7);
+      var texSrc = rot90 ? this.tex90 : this.tex11b;
+      var sph11b = this.sph11b;
+      var sphU16 = this.sphU16;
+      var sphV16 = this.sphV16;
+      var envPairs = this.envPairs;
+      var envLen = envPairs.length;
+      var sphMinX = this.sphMinX;
+      var sphMaxX = this.sphMaxX;
+      var out = this.sphSpritePixels;
+
+      for (var sy = 0; sy < 208; sy++) {
+        var xMin = sphMinX[sy];
+        var xMax = sphMaxX[sy];
+        if (xMin > xMax) continue;
+        var srow = sy * 256;
+        var cRow = sy * 208;
+        var topHalf = sy < 104;
+        var byTop = topHalf ? (sy >> 1) : (103 - (sy >> 1));
+        var uvRow = byTop * 104;
+        var useNeg = (!topHalf) !== flip180;
+
+        for (var sx = xMin; sx <= xMax; sx++) {
+          var shade = sph11b[srow + sx] & 7;
+          if (shade === 0) {
+            out[cRow + sx] = 0;
+            continue;
+          }
+          var bxTop = topHalf ? (sx >> 1) : (103 - (sx >> 1));
+          var uvU = sphU16[uvRow + bxTop];
+          var tv = 0;
+          var eb = 0;
+          if (uvU !== -32768) {
+            var uvV = sphV16[uvRow + bxTop];
+            var uRot = (uvU * cosA - uvV * sinA) >> 16;
+            var vRot = (uvU * sinA + uvV * cosA) >> 16;
+            var uvLin = (vRot << 7) + uRot;
+            var tidxI = useNeg
+              ? baseTex + d2Off - 129 - uvLin
+              : baseTex + d2Off + uvLin;
+            tv = texSrc[tidxI & 16383] & 15;
+
+            var eoff = (uvV >> 8) * 176 + (uvU >> 9);
+            var eidx = topHalf ? (efc + eoff) : (efc - 177 - eoff);
+            if (eidx >= 0 && eidx < envLen) {
+              eb = (envPairs[eidx] >>> (1 - (sx & 1))) & 1;
+            }
+          }
+          out[cRow + sx] = banks[(shade << 5) | tv | (eb << 4)];
+        }
+      }
+    };
+
+
+  /**
+   * Returns whole `208×208` RGBA sprite with true 60/120 Hz surface swirl rotation &
+   * smooth sub-pixel `(x, y)` bounce during Phase B (`14/18 Celtic Swirl Ball`), or `null` otherwise.
+   * @param {number} [alpha=0]
+   */
   Part11Morph.prototype.getSphereSprite = function (alpha = 0) {
       if (!this.isSpherePhase) return null;
-      this._ensureSpherePalette(this.lastColorT, false);
-      this._ensureSphereSurface();
+      if (this.sphereDroppedOff && this.lastSphereCyOff >= 256 && (!this.hasPrevSpherePos || this.prevSphereCyOff >= 256)) {
+        return null;
+      }
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevSpherePos) ? alpha : 0;
 
-      if (this._sphSpriteSurfGen !== this._sphSurfGen || this._sphSpriteColorT !== this.lastColorT) {
-        var sphMinX = this.sphMinX;
-        var sphMaxX = this.sphMaxX;
-        var sphIdxCache = this.sphIdxCache;
-        var banks = this.banks;
-        var out = this.sphSpritePixels;
-        for (var sy = 0; sy < 208; sy++) {
-          var x0 = sphMinX[sy];
-          var x1 = sphMaxX[sy];
-          if (x0 > x1) continue;
-          var cRow = sy * 208;
-          for (var sx = x0; sx <= x1; sx++) {
-            var idx = sphIdxCache[cRow + sx];
-            out[cRow + sx] = idx !== 0 ? banks[idx] : 0;
+      if (a > 0 && this.hasPrevLiveSurf) {
+        var colorTF = Math.round(this.prevColorT + (this.lastColorT - this.prevColorT) * a);
+        var banks = this.liveBanks;
+        if (colorTF !== this._sphLiveColorT) {
+          this._sphLiveColorT = colorTF;
+          for (var bank = 0; bank < 8; bank++) {
+            var bright = bank === 0 ? 0 : (128 - (7 - bank) * 18);
+            var bOff = bank * 32;
+            for (var c = 0; c < 32; c++) {
+              var base = lerpAbgr(this.pal11bSilver[c], this.pal11bColor[c], colorTF);
+              var r = (abgrR(base) * bright) >>> 7;
+              var g = (abgrG(base) * bright) >>> 7;
+              var b = (abgrB(base) * bright) >>> 7;
+              banks[bOff + c] = packAbgr(r, g, b);
+            }
           }
         }
-        this._sphSpriteSurfGen = this._sphSurfGen;
-        this._sphSpriteColorT = this.lastColorT;
+        var rollF = this.prevRawRoll + (this.curRawRoll - this.prevRawRoll) * a;
+        var uF = this.prevRawU + (this.curRawU - this.prevRawU) * a;
+        var vF = this.prevRawV + (this.curRawV - this.prevRawV) * a;
+        this._renderLiveSpherePixels(rollF, uF, vF, this.curLiveEfc, banks);
         this._sphUploadKey = (this._sphUploadKey + 1) | 0;
+      } else if (this.hasPrevLiveSurf) {
+        this._ensureSpherePalette(this.lastColorT, false);
+        this._renderLiveSpherePixels(this.curRawRoll, this.curRawU, this.curRawV, this.curLiveEfc, this.banks);
+        this._sphUploadKey = (this._sphUploadKey + 1) | 0;
+      } else {
+        this._ensureSpherePalette(this.lastColorT, false);
+        this._ensureSphereSurface();
+        if (this._sphSpriteSurfGen !== this._sphSurfGen || this._sphSpriteColorT !== this.lastColorT) {
+          var sphMinX = this.sphMinX;
+          var sphMaxX = this.sphMaxX;
+          var sphIdxCache = this.sphIdxCache;
+          var banks = this.banks;
+          var out = this.sphSpritePixels;
+          for (var sy = 0; sy < 208; sy++) {
+            var x0 = sphMinX[sy];
+            var x1 = sphMaxX[sy];
+            if (x0 > x1) continue;
+            var cRow = sy * 208;
+            for (var sx = x0; sx <= x1; sx++) {
+              var idx = sphIdxCache[cRow + sx];
+              out[cRow + sx] = idx !== 0 ? banks[idx] : 0;
+            }
+          }
+          this._sphSpriteSurfGen = this._sphSurfGen;
+          this._sphSpriteColorT = this.lastColorT;
+          this._sphUploadKey = (this._sphUploadKey + 1) | 0;
+        }
       }
 
-      var a = (alpha > 0 && alpha < 1 && this.hasPrevSpherePos) ? alpha : 0;
       var isWide = this.wideLoW > SRC_W;
       var loW = isWide ? this.wideLoW : SRC_W;
       var cx = this.lastSphereCxOff;
