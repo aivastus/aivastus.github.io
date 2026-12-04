@@ -6489,7 +6489,7 @@
       this.qX = new Int32Array(12);
       this.qY = new Int32Array(12);
 
-      // Lazy arbitrary-aspect widescreen wing ring buffers
+      // Lazy arbitrary-aspect widescreen wing ring buffers & single-skull seamless 768×768 backdrop
       this.wideEnabled = false;
       this.wideLoW = 0;
       this.widePadG = 0;
@@ -6501,12 +6501,40 @@
       this.wingSumG = null;
       this.wingSumB = null;
       this.wingFrameRgb = null;
+      this.wideBaseR = null;
+      this.wideBaseG = null;
+      this.wideBaseB = null;
+      this.wideTexR = null;
+      this.wideTexG = null;
+      this.wideTexB = null;
 
       this.reset();
     }
 
 
+  Part09Warper.prototype._ensureWideTex = function () {
+      if (this.wideTexR) return;
+      if (!this.wideBaseR) {
+        var built = buildSingleSkullWideTex(this.texRaw);
+        this.wideBaseR = built[0];
+        this.wideBaseG = built[1];
+        this.wideBaseB = built[2];
+      }
+      this.wideTexR = new Uint8Array(this.wideBaseR);
+      this.wideTexG = new Uint8Array(this.wideBaseG);
+      this.wideTexB = new Uint8Array(this.wideBaseB);
+      if (this.dissolveRow < 256) {
+        var startRow = this.dissolveRow * 3;
+        var off = startRow * WIDE_TEX_W;
+        this.wideTexR.fill(0, off);
+        this.wideTexG.fill(0, off);
+        this.wideTexB.fill(3, off);
+      }
+    };
+
+
   Part09Warper.prototype._ensureWideBuffers = function (loW) {
+      this._ensureWideTex();
       var targetLoW = loW > 320 ? loW : (this.wideLoW > 320 ? this.wideLoW : 424);
       var padG = ((targetLoW >>> 2) - GRID_W) >>> 1;
       var wCols = padG * 2;
@@ -6558,6 +6586,11 @@
         this.wingSumB.fill(0);
         this.wingFrameRgb.fill(BLACK_ABGR);
       }
+      if (this.wideBaseR && this.wideTexR) {
+        this.wideTexR.set(this.wideBaseR);
+        this.wideTexG.set(this.wideBaseG);
+        this.wideTexB.set(this.wideBaseB);
+      }
 
       this.ringSlot = 0;
       this.vbl = 0;
@@ -6599,100 +6632,48 @@
         qY[i] = (ry * sc) >> 8;
       }
 
-      var vTop = initCubic64(qX[1], qX[0], qX[9], qX[10]);
-      var vTopTanV = (qX[2] - qX[1]) << 16;
-      var vTopTanS = ((qX[11] - qX[10] - (qX[2] - qX[1])) << 16) >> 6;
-      var vBotTanV = (qX[5] - qX[4]) << 16;
-      var vBotTanS = ((qX[8] - qX[7] - (qX[5] - qX[4])) << 16) >> 6;
-      var vBot = initCubic64(qX[4], qX[3], qX[6], qX[7]);
+      var isWide = this.wideEnabled || this.wideLoW > 320;
+      if (!isWide) {
+        var vTop = initCubic64(qX[1], qX[0], qX[9], qX[10]);
+        var vTopTanV = (qX[2] - qX[1]) << 16;
+        var vTopTanS = ((qX[11] - qX[10] - (qX[2] - qX[1])) << 16) >> 6;
+        var vBotTanV = (qX[5] - qX[4]) << 16;
+        var vBotTanS = ((qX[8] - qX[7] - (qX[5] - qX[4])) << 16) >> 6;
+        var vBot = initCubic64(qX[4], qX[3], qX[6], qX[7]);
 
-      var uTop = initCubic64(qY[1], qY[0], qY[9], qY[10]);
-      var uTopTanV = (qY[2] - qY[1]) << 16;
-      var uTopTanS = ((qY[11] - qY[10] - (qY[2] - qY[1])) << 16) >> 6;
-      var uBotTanV = (qY[5] - qY[4]) << 16;
-      var uBotTanS = ((qY[8] - qY[7] - (qY[5] - qY[4])) << 16) >> 6;
-      var uBot = initCubic64(qY[4], qY[3], qY[6], qY[7]);
+        var uTop = initCubic64(qY[1], qY[0], qY[9], qY[10]);
+        var uTopTanV = (qY[2] - qY[1]) << 16;
+        var uTopTanS = ((qY[11] - qY[10] - (qY[2] - qY[1])) << 16) >> 6;
+        var uBotTanV = (qY[5] - qY[4]) << 16;
+        var uBotTanS = ((qY[8] - qY[7] - (qY[5] - qY[4])) << 16) >> 6;
+        var uBot = initCubic64(qY[4], qY[3], qY[6], qY[7]);
 
-      var slot = this.ringSlot;
-      this.ringSlot = (this.ringSlot + 1) & 15;
-      var rr = this.ringR[slot], rg = this.ringG[slot], rb = this.ringB[slot];
-      var sr = this.sumR, sg = this.sumG, sb = this.sumB;
-      var tr = this.texR, tg = this.texG, tb = this.texB;
-      var frameRgb = this.frameRgb;
+        var slot = this.ringSlot;
+        this.ringSlot = (this.ringSlot + 1) & 15;
+        var rr = this.ringR[slot], rg = this.ringG[slot], rb = this.ringB[slot];
+        var sr = this.sumR, sg = this.sumG, sb = this.sumB;
+        var tr = this.texR, tg = this.texG, tb = this.texB;
+        var frameRgb = this.frameRgb;
 
-      for (var gx = 0; gx < GRID_W; gx++) {
-        var vp0 = (vTop.f >>> 24) & 0xFF;
-        stepCubic(vTop);
-        var vt0 = ((vTopTanV >> 16) << 16) >> 16;
-        vTopTanV = (vTopTanV + vTopTanS) | 0;
-        var vt1 = ((vBotTanV >> 16) << 16) >> 16;
-        vBotTanV = (vBotTanV + vBotTanS) | 0;
-        var vp3 = (vBot.f >>> 24) & 0xFF;
-        stepCubic(vBot);
-        var vCol = initCubic128(vp0, vp0 + vt0, vt1 + vp3, vp3);
-
-        var up0 = v8Signed((uTop.f >>> 24) & 0xFF);
-        stepCubic(uTop);
-        var ut0 = ((uTopTanV >> 16) << 16) >> 16;
-        uTopTanV = (uTopTanV + uTopTanS) | 0;
-        var ut1 = ((uBotTanV >> 16) << 16) >> 16;
-        uBotTanV = (uBotTanV + uBotTanS) | 0;
-        var up3 = v8Signed((uBot.f >>> 24) & 0xFF);
-        stepCubic(uBot);
-        var uCol = initCubic128(up0, up0 + ut0, ut1 + up3, up3);
-
-        for (var gy = 0; gy < GRID_H; gy++) {
-          var uRow = ((uCol.f >>> 24) & 0xFF) ^ 0x80;
-          var vPx = (vCol.f >>> 24) & 0xFF;
-          var tidx = (uRow << 8) | vPx;
-          stepCubic(uCol);
-          stepCubic(vCol);
-
-          var nr = tr[tidx], ng = tg[tidx], nb = tb[tidx];
-          var p = gy * GRID_W + gx;
-          sr[p] = sr[p] - rr[p] + nr;
-          sg[p] = sg[p] - rg[p] + ng;
-          sb[p] = sb[p] - rb[p] + nb;
-          rr[p] = nr; rg[p] = ng; rb[p] = nb;
-
-          var r4 = (sr[p] >>> 4) & 0x0F;
-          var g4 = (sg[p] >>> 4) & 0x0F;
-          var b4 = (sb[p] >>> 4) & 0x0F;
-          frameRgb[p] = packAbgr(r4 * 17, g4 * 17, b4 * 17);
-        }
-      }
-
-      // Native arbitrary-aspect wings: extrapolate the exact unwrapped bicubic Hermite surface
-      // into the seamlessly-tiling 256×256 texture with the same 16-frame rolling box motion blur!
-      if (this.wideEnabled || this.wideLoW > 320) {
-        this._ensureWideBuffers(this.wideLoW);
-        var padG = this.widePadG;
-        var wCols = this.wingCols;
-        var wrr = this.wingRingR[slot], wrg = this.wingRingG[slot], wrb = this.wingRingB[slot];
-        var wsr = this.wingSumR, wsg = this.wingSumG, wsb = this.wingSumB;
-        var wFrame = this.wingFrameRgb;
-        var vTopTan0 = qX[2] - qX[1];
-        var vTopTanD = (qX[11] - qX[10]) - vTopTan0;
-        var vBotTan0 = qX[5] - qX[4];
-        var vBotTanD = (qX[8] - qX[7]) - vBotTan0;
-        var uTopTan0 = qY[2] - qY[1];
-        var uTopTanD = (qY[11] - qY[10]) - uTopTan0;
-        var uBotTan0 = qY[5] - qY[4];
-        var uBotTanD = (qY[8] - qY[7]) - uBotTan0;
-
-        for (var wi = 0; wi < wCols; wi++) {
-          var gx = wi < padG ? (wi - padG) : (GRID_W + (wi - padG));
-          var t = gx * 0.015625; // gx / 64
-          var vp0 = Math.floor(evalCubicF(qX[1], qX[0], qX[9], qX[10], t));
-          var vt0 = (vTopTan0 + t * vTopTanD) | 0;
-          var vt1 = (vBotTan0 + t * vBotTanD) | 0;
-          var vp3 = Math.floor(evalCubicF(qX[4], qX[3], qX[6], qX[7], t));
+        for (var gx = 0; gx < GRID_W; gx++) {
+          var vp0 = (vTop.f >>> 24) & 0xFF;
+          stepCubic(vTop);
+          var vt0 = ((vTopTanV >> 16) << 16) >> 16;
+          vTopTanV = (vTopTanV + vTopTanS) | 0;
+          var vt1 = ((vBotTanV >> 16) << 16) >> 16;
+          vBotTanV = (vBotTanV + vBotTanS) | 0;
+          var vp3 = (vBot.f >>> 24) & 0xFF;
+          stepCubic(vBot);
           var vCol = initCubic128(vp0, vp0 + vt0, vt1 + vp3, vp3);
 
-          var up0 = Math.floor(evalCubicF(qY[1], qY[0], qY[9], qY[10], t));
-          var ut0 = (uTopTan0 + t * uTopTanD) | 0;
-          var ut1 = (uBotTan0 + t * uBotTanD) | 0;
-          var up3 = Math.floor(evalCubicF(qY[4], qY[3], qY[6], qY[7], t));
+          var up0 = v8Signed((uTop.f >>> 24) & 0xFF);
+          stepCubic(uTop);
+          var ut0 = ((uTopTanV >> 16) << 16) >> 16;
+          uTopTanV = (uTopTanV + uTopTanS) | 0;
+          var ut1 = ((uBotTanV >> 16) << 16) >> 16;
+          uBotTanV = (uBotTanV + uBotTanS) | 0;
+          var up3 = v8Signed((uBot.f >>> 24) & 0xFF);
+          stepCubic(uBot);
           var uCol = initCubic128(up0, up0 + ut0, ut1 + up3, up3);
 
           for (var gy = 0; gy < GRID_H; gy++) {
@@ -6703,17 +6684,105 @@
             stepCubic(vCol);
 
             var nr = tr[tidx], ng = tg[tidx], nb = tb[tidx];
-            var p = gy * wCols + wi;
-            wsr[p] = wsr[p] - wrr[p] + nr;
-            wsg[p] = wsg[p] - wrg[p] + ng;
-            wsb[p] = wsb[p] - wrb[p] + nb;
-            wrr[p] = nr; wrg[p] = ng; wrb[p] = nb;
+            var p = gy * GRID_W + gx;
+            sr[p] = sr[p] - rr[p] + nr;
+            sg[p] = sg[p] - rg[p] + ng;
+            sb[p] = sb[p] - rb[p] + nb;
+            rr[p] = nr; rg[p] = ng; rb[p] = nb;
 
-            var r4 = (wsr[p] >>> 4) & 0x0F;
-            var g4 = (wsg[p] >>> 4) & 0x0F;
-            var b4 = (wsb[p] >>> 4) & 0x0F;
-            wFrame[p] = packAbgr(r4 * 17, g4 * 17, b4 * 17);
+            var r4 = (sr[p] >>> 4) & 0x0F;
+            var g4 = (sg[p] >>> 4) & 0x0F;
+            var b4 = (sb[p] >>> 4) & 0x0F;
+            frameRgb[p] = packAbgr(r4 * 17, g4 * 17, b4 * 17);
           }
+        }
+        return;
+      }
+
+      // Native arbitrary-aspect widescreen: sample ONE single-skull 768×768 seamless extended canvas
+      // across BOTH center and outer wings (`v, u` unwrapped -> cosmic tendrils & lightning voids,
+      // never duplicating adjacent skulls) with identical 16-frame rolling motion blur!
+      this._ensureWideBuffers(this.wideLoW);
+      var slot = this.ringSlot;
+      this.ringSlot = (this.ringSlot + 1) & 15;
+
+      var padG = this.widePadG;
+      var wCols = this.wingCols;
+      var totalCols = GRID_W + wCols;
+      var rr = this.ringR[slot], rg = this.ringG[slot], rb = this.ringB[slot];
+      var sr = this.sumR, sg = this.sumG, sb = this.sumB;
+      var frameRgb = this.frameRgb;
+      var wrr = this.wingRingR[slot], wrg = this.wingRingG[slot], wrb = this.wingRingB[slot];
+      var wsr = this.wingSumR, wsg = this.wingSumG, wsb = this.wingSumB;
+      var wFrame = this.wingFrameRgb;
+      var wtr = this.wideTexR, wtg = this.wideTexG, wtb = this.wideTexB;
+
+      var vTopTan0 = qX[2] - qX[1];
+      var vTopTanD = (qX[11] - qX[10]) - vTopTan0;
+      var vBotTan0 = qX[5] - qX[4];
+      var vBotTanD = (qX[8] - qX[7]) - vBotTan0;
+      var uTopTan0 = qY[2] - qY[1];
+      var uTopTanD = (qY[11] - qY[10]) - uTopTan0;
+      var uBotTan0 = qY[5] - qY[4];
+      var uBotTanD = (qY[8] - qY[7]) - uBotTan0;
+
+      for (var cxIdx = 0; cxIdx < totalCols; cxIdx++) {
+        var gx = cxIdx - padG;
+        var t = gx * 0.015625;
+        var vp0 = evalCubicF(qX[1], qX[0], qX[9], qX[10], t);
+        var vt0 = vTopTan0 + t * vTopTanD;
+        var vt1 = vBotTan0 + t * vBotTanD;
+        var vp3 = evalCubicF(qX[4], qX[3], qX[6], qX[7], t);
+
+        var up0 = evalCubicF(qY[1], qY[0], qY[9], qY[10], t);
+        var ut0 = uTopTan0 + t * uTopTanD;
+        var ut1 = uBotTan0 + t * uBotTanD;
+        var up3 = evalCubicF(qY[4], qY[3], qY[6], qY[7], t);
+
+        var inCenter = gx >= 0 && gx < GRID_W;
+        var cRr = inCenter ? rr : wrr, cRg = inCenter ? rg : wrg, cRb = inCenter ? rb : wrb;
+        var cSr = inCenter ? sr : wsr, cSg = inCenter ? sg : wsg, cSb = inCenter ? sb : wsb;
+        var cOut = inCenter ? frameRgb : wFrame;
+        var cStride = inCenter ? GRID_W : wCols;
+        var cCol = inCenter ? gx : (cxIdx < padG ? cxIdx : (cxIdx - GRID_W));
+
+        // Forward-difference cubic over gy = 0..127 in float (exact 53-bit, zero 8.24 overflow!)
+        var vcSum = vp0 + (vp0 + vt0) + (vt1 + vp3);
+        var vA = (vcSum - 3 * vp3) / 2097152.0; // / 128^3
+        var vB = (-(vp0 + vt0 + vcSum - 4 * vp3)) / 16384.0; // / 128^2
+        var vC = vt0 / 128.0;
+        var vf = vp0;
+        var vdf = vA + vB + vC;
+        var vd2f = 2 * vB + 6 * vA;
+        var vd3f = 6 * vA;
+
+        var ucSum = up0 + (up0 + ut0) + (ut1 + up3);
+        var uA = (ucSum - 3 * up3) / 2097152.0;
+        var uB = (-(up0 + ut0 + ucSum - 4 * up3)) / 16384.0;
+        var uC = ut0 / 128.0;
+        var uf = up0;
+        var udf = uA + uB + uC;
+        var ud2f = 2 * uB + 6 * uA;
+        var ud3f = 6 * uA;
+
+        for (var gy = 0; gy < GRID_H; gy++) {
+          var wx = mapWideCoord(Math.floor(vf));
+          var wy = mapWideCoord(Math.floor(uf) + 128);
+          vf += vdf; vdf += vd2f; vd2f += vd3f;
+          uf += udf; udf += ud2f; ud2f += ud3f;
+
+          var tidx = wy * WIDE_TEX_W + wx;
+          var nr = wtr[tidx], ng = wtg[tidx], nb = wtb[tidx];
+          var p = gy * cStride + cCol;
+          cSr[p] = cSr[p] - cRr[p] + nr;
+          cSg[p] = cSg[p] - cRg[p] + ng;
+          cSb[p] = cSb[p] - cRb[p] + nb;
+          cRr[p] = nr; cRg[p] = ng; cRb[p] = nb;
+
+          var r4 = (cSr[p] >>> 4) & 0x0F;
+          var g4 = (cSg[p] >>> 4) & 0x0F;
+          var b4 = (cSb[p] >>> 4) & 0x0F;
+          cOut[p] = packAbgr(r4 * 17, g4 * 17, b4 * 17);
         }
       }
     };
@@ -6756,6 +6825,12 @@
             this.texR.fill(0, base, base + 256);
             this.texG.fill(0, base, base + 256);
             this.texB.fill(3, base, base + 256);
+            if (this.wideTexR) {
+              var wBase = (this.dissolveRow * 3) * WIDE_TEX_W;
+              this.wideTexR.fill(0, wBase, wBase + WIDE_TEX_W * 3);
+              this.wideTexG.fill(0, wBase, wBase + WIDE_TEX_W * 3);
+              this.wideTexB.fill(3, wBase, wBase + WIDE_TEX_W * 3);
+            }
           }
         }
       }
@@ -6951,6 +7026,369 @@
 
   function v8Signed(u8) {
     return u8 & 0x80 ? u8 - 256 : u8;
+  }
+
+  var WIDE_TEX_W = 768;
+
+  /** Maps unwrapped texel coordinate `c` onto the single-skull 768×768 canvas without repeating the head. */
+  function mapWideCoord(c) {
+    c = c | 0;
+    if (c >= 0 && c < 256) return 256 + c;
+    if (c < 0) {
+      var d = (-1 - c) % 512;
+      if (d >= 256) d = 511 - d;
+      return 255 - d;
+    }
+    var d = (c - 256) % 512;
+    if (d >= 256) d = 511 - d;
+    return 512 + d;
+  }
+
+  function isEdgeBgSample(r, g, b) {
+    var lum = r + g + b;
+    if (lum <= 3) return false;
+    if (r >= 11 && g >= 8 && b >= 8) return false;
+    if (lum >= 26 && g >= 8 && b >= 8) return false;
+    return true;
+  }
+
+  function buildCleanEdgeProfile(samples, tendrilMask) {
+    var n = samples.length;
+    var ok = new Uint8Array(n);
+    var outR = new Float32Array(n), outG = new Float32Array(n), outB = new Float32Array(n);
+    for (var i = 0; i < n; i++) {
+      var rgb = samples[i];
+      var m = tendrilMask ? tendrilMask(i) : 1;
+      ok[i] = (m === 0) ? 0 : (m === 2 ? 1 : (isEdgeBgSample(rgb[0], rgb[1], rgb[2]) ? 1 : 0));
+      outR[i] = rgb[0]; outG[i] = rgb[1]; outB[i] = rgb[2];
+    }
+    for (var i = 0; i < n; i++) {
+      if (ok[i]) continue;
+      var p = i - 1; while (p >= 0 && !ok[p]) p--;
+      var q = i + 1; while (q < n && !ok[q]) q++;
+      if (p < 0 && q >= n) continue;
+      if (p < 0) { outR[i] = outR[q]; outG[i] = outG[q]; outB[i] = outB[q]; }
+      else if (q >= n) { outR[i] = outR[p]; outG[i] = outG[p]; outB[i] = outB[p]; }
+      else {
+        var t = (i - p) / (q - p);
+        outR[i] = outR[p] + (outR[q] - outR[p]) * t;
+        outG[i] = outG[p] + (outG[q] - outG[p]) * t;
+        outB[i] = outB[p] + (outB[q] - outB[p]) * t;
+      }
+    }
+    return [outR, outG, outB];
+  }
+
+  function hash2Noise(ix, iy) {
+    var n = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263)) | 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function fbmNoise(x, y) {
+    var acc = 0, amp = 0.55, freq = 1.0, ox = 0.0, oy = 0.0;
+    for (var o = 0; o < 3; o++) {
+      var px = x * freq + ox, py = y * freq + oy;
+      var ix = Math.floor(px), iy = Math.floor(py);
+      var fx = px - ix, fy = py - iy;
+      var u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+      var a = hash2Noise(ix, iy), b = hash2Noise(ix + 1, iy);
+      var c = hash2Noise(ix, iy + 1), d = hash2Noise(ix + 1, iy + 1);
+      acc += (a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v) * amp;
+      freq *= 2.02; amp *= 0.54; ox += 17.3; oy += 9.1;
+    }
+    return acc;
+  }
+
+  function sampleHermitePts(p0, t0, p1, t1, n) {
+    var pts = [];
+    for (var i = 0; i <= n; i++) {
+      var s = i / n, s2 = s * s, s3 = s2 * s;
+      var h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s;
+      var h01 = -2 * s3 + 3 * s2, h11 = s3 - s2;
+      pts.push([
+        h00 * p0[0] + h10 * t0[0] + h01 * p1[0] + h11 * t1[0],
+        h00 * p0[1] + h10 * t0[1] + h01 * p1[1] + h11 * t1[1],
+      ]);
+    }
+    return pts;
+  }
+
+  /** Synthesizes the single-skull 768×768 AGA extended canvas using multigrid Laplace + continuous tendrils & lightning. */
+  function buildSingleSkullWideTex(raw) {
+    var srcR = new Uint8Array(65536), srcG = new Uint8Array(65536), srcB = new Uint8Array(65536);
+    for (var i = 0; i < 65536; i++) {
+      var w = readU32LE(raw, i * 4);
+      srcR[i] = (w >>> 20) & 0x0F;
+      srcB[i] = (w >>> 12) & 0x0F;
+      srcG[i] = w & 0x0F;
+    }
+
+    var col0 = [], col255 = [], row0 = [], row255 = [];
+    for (var i = 0; i < 256; i++) {
+      col0.push([srcR[i * 256], srcG[i * 256], srcB[i * 256]]);
+      col255.push([srcR[i * 256 + 255], srcG[i * 256 + 255], srcB[i * 256 + 255]]);
+      row0.push([srcR[i], srcG[i], srcB[i]]);
+      row255.push([srcR[255 * 256 + i], srcG[255 * 256 + i], srcB[255 * 256 + i]]);
+    }
+    var eL = buildCleanEdgeProfile(col0, function (y) {
+      return (y >= 37 && y <= 57) || (y >= 95 && y <= 108) || (y >= 198 && y <= 217) || (y >= 192 && y <= 194) ? 0 : (y >= 184 && y <= 197 ? 2 : 1);
+    });
+    var eR = buildCleanEdgeProfile(col255, function (y) {
+      return (y >= 39 && y <= 60) || (y >= 127 && y <= 141) || (y >= 193 && y <= 223) ? 0 : (y >= 184 && y <= 192 ? 2 : 1);
+    });
+    var eT = buildCleanEdgeProfile(row0, function (x) {
+      return (x >= 134 && x <= 146) || (x >= 205 && x <= 220) ? 0 : 1;
+    });
+    var eB = buildCleanEdgeProfile(row255, function () { return 2; });
+
+    var CW = 96;
+    var cR = new Float32Array(CW * CW), cG = new Float32Array(CW * CW), cB = new Float32Array(CW * CW);
+    var cFix = new Uint8Array(CW * CW);
+    for (var cy = 0; cy < CW; cy++) {
+      for (var cx = 0; cx < CW; cx++) {
+        var i = cy * CW + cx;
+        if (cx >= 32 && cx < 64 && cy >= 32 && cy < 64) {
+          cFix[i] = 1;
+          var vx = Math.min(255, (cx - 32) * 8 + 4), uy = Math.min(255, (cy - 32) * 8 + 4);
+          if (cx === 32) { cR[i] = eL[0][uy]; cG[i] = eL[1][uy]; cB[i] = eL[2][uy]; }
+          else if (cx === 63) { cR[i] = eR[0][uy]; cG[i] = eR[1][uy]; cB[i] = eR[2][uy]; }
+          else if (cy === 32) { cR[i] = eT[0][vx]; cG[i] = eT[1][vx]; cB[i] = eT[2][vx]; }
+          else if (cy === 63) { cR[i] = eB[0][vx]; cG[i] = eB[1][vx]; cB[i] = eB[2][vx]; }
+          else { var si = uy * 256 + vx; cR[i] = srcR[si]; cG[i] = srcG[si]; cB[i] = srcB[si]; }
+        } else {
+          cR[i] = 1.8; cG[i] = 0.8; cB[i] = 4.5;
+        }
+      }
+    }
+    var ctR = new Float32Array(CW * CW), ctG = new Float32Array(CW * CW), ctB = new Float32Array(CW * CW);
+    for (var it = 0; it < 220; it++) {
+      for (var cy = 0; cy < CW; cy++) {
+        var ym = cy > 0 ? cy - 1 : 0, yp = cy < CW - 1 ? cy + 1 : CW - 1;
+        for (var cx = 0; cx < CW; cx++) {
+          var i = cy * CW + cx;
+          if (cFix[i]) { ctR[i] = cR[i]; ctG[i] = cG[i]; ctB[i] = cB[i]; continue; }
+          var xm = cx > 0 ? cx - 1 : 0, xp = cx < CW - 1 ? cx + 1 : CW - 1;
+          var dx = (cx < 32 ? 32 - cx : (cx > 63 ? cx - 63 : 0));
+          var dy = (cy < 32 ? 32 - cy : (cy > 63 ? cy - 63 : 0));
+          var cdist = Math.sqrt(dx * dx + dy * dy);
+          var pull = cdist > 5 ? 0.006 * Math.min(1, (cdist - 5) / 22) : 0;
+          var sr = (cR[cy * CW + xm] + cR[cy * CW + xp] + cR[ym * CW + cx] + cR[yp * CW + cx]) * 0.25;
+          var sg = (cG[cy * CW + xm] + cG[cy * CW + xp] + cG[ym * CW + cx] + cG[yp * CW + cx]) * 0.25;
+          var sb = (cB[cy * CW + xm] + cB[cy * CW + xp] + cB[ym * CW + cx] + cB[yp * CW + cx]) * 0.25;
+          ctR[i] = sr * (1 - pull) + 1.8 * pull;
+          ctG[i] = sg * (1 - pull) + 0.8 * pull;
+          ctB[i] = sb * (1 - pull) + 4.4 * pull;
+        }
+      }
+      cR.set(ctR); cG.set(ctG); cB.set(ctB);
+    }
+
+    var W = WIDE_TEX_W, N = W * W;
+    var bgRf = new Float32Array(N), bgGf = new Float32Array(N), bgBf = new Float32Array(N);
+    var tmpR = new Float32Array(N), tmpG = new Float32Array(N), tmpB = new Float32Array(N);
+
+    for (var wy = 0; wy < W; wy++) {
+      var uy = wy - 256, gy = (wy - 3.5) / 8.0;
+      var iy0 = Math.max(0, Math.min(CW - 1, Math.floor(gy))), iy1 = Math.min(CW - 1, iy0 + 1);
+      var fy = Math.max(0, Math.min(1, gy - iy0));
+      for (var wx = 0; wx < W; wx++) {
+        var vx = wx - 256, idx = wy * W + wx;
+        if (vx >= 0 && vx < 256 && uy >= 0 && uy < 256) {
+          if (vx === 0) { bgRf[idx] = eL[0][uy]; bgGf[idx] = eL[1][uy]; bgBf[idx] = eL[2][uy]; }
+          else if (vx === 255) { bgRf[idx] = eR[0][uy]; bgGf[idx] = eR[1][uy]; bgBf[idx] = eR[2][uy]; }
+          else if (uy === 0) { bgRf[idx] = eT[0][vx]; bgGf[idx] = eT[1][vx]; bgBf[idx] = eT[2][vx]; }
+          else if (uy === 255) { bgRf[idx] = eB[0][vx]; bgGf[idx] = eB[1][vx]; bgBf[idx] = eB[2][vx]; }
+          else { var si = uy * 256 + vx; bgRf[idx] = srcR[si]; bgGf[idx] = srcG[si]; bgBf[idx] = srcB[si]; }
+          continue;
+        }
+        var gx = (wx - 3.5) / 8.0;
+        var ix0 = Math.max(0, Math.min(CW - 1, Math.floor(gx))), ix1 = Math.min(CW - 1, ix0 + 1);
+        var fx = Math.max(0, Math.min(1, gx - ix0));
+        var i00 = iy0 * CW + ix0, i10 = iy0 * CW + ix1, i01 = iy1 * CW + ix0, i11 = iy1 * CW + ix1;
+        var w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+        bgRf[idx] = cR[i00] * w00 + cR[i10] * w10 + cR[i01] * w01 + cR[i11] * w11;
+        bgGf[idx] = cG[i00] * w00 + cG[i10] * w10 + cG[i01] * w01 + cG[i11] * w11;
+        bgBf[idx] = cB[i00] * w00 + cB[i10] * w10 + cB[i01] * w01 + cB[i11] * w11;
+      }
+    }
+
+    for (var iter = 0; iter < 36; iter++) {
+      for (var wy = 192; wy < 576; wy++) {
+        var uy = wy - 256, inY = (uy >= 0 && uy < 256);
+        for (var wx = 192; wx < 576; wx++) {
+          var vx = wx - 256, idx = wy * W + wx;
+          if (inY && vx >= 0 && vx < 256) continue;
+          tmpR[idx] = (bgRf[idx - 1] + bgRf[idx + 1] + bgRf[idx - W] + bgRf[idx + W]) * 0.25;
+          tmpG[idx] = (bgGf[idx - 1] + bgGf[idx + 1] + bgGf[idx - W] + bgGf[idx + W]) * 0.25;
+          tmpB[idx] = (bgBf[idx - 1] + bgBf[idx + 1] + bgBf[idx - W] + bgBf[idx + W]) * 0.25;
+        }
+      }
+      for (var wy = 192; wy < 576; wy++) {
+        var uy = wy - 256, inY = (uy >= 0 && uy < 256);
+        for (var wx = 192; wx < 576; wx++) {
+          var vx = wx - 256;
+          if (inY && vx >= 0 && vx < 256) continue;
+          var idx = wy * W + wx;
+          bgRf[idx] = tmpR[idx]; bgGf[idx] = tmpG[idx]; bgBf[idx] = tmpB[idx];
+        }
+      }
+    }
+
+    for (var uy = 0; uy < 256; uy++) {
+      for (var vx = 0; vx < 256; vx++) {
+        var si = uy * 256 + vx, di = (uy + 256) * W + (vx + 256);
+        bgRf[di] = srcR[si]; bgGf[di] = srcG[si]; bgBf[di] = srcB[si];
+      }
+    }
+
+    for (var wy = 0; wy < W; wy++) {
+      var uy = wy - 256;
+      for (var wx = 0; wx < W; wx++) {
+        var vx = wx - 256;
+        if (vx >= 0 && vx < 256 && uy >= 0 && uy < 256) continue;
+        var cx = vx < 0 ? 0 : (vx > 255 ? 255 : vx);
+        var cy = uy < 0 ? 0 : (uy > 255 ? 255 : uy);
+        var dist = Math.sqrt((vx - cx) * (vx - cx) + (uy - cy) * (uy - cy));
+        var env = Math.min(1, dist / 28.0);
+        var neb = (fbmNoise((wx + 120) * 0.015, (wy + 80) * 0.015) - 0.5) * 3.0 * env;
+        var grain = (hash2Noise(wx, wy) - 0.5) * 0.5 * Math.min(1, dist / 8.0);
+        var idx = wy * W + wx;
+        bgRf[idx] = Math.max(0, Math.min(15, bgRf[idx] + neb * 0.75 + grain));
+        bgGf[idx] = Math.max(0, Math.min(15, bgGf[idx] + neb * 0.45 + grain));
+        bgBf[idx] = Math.max(0, Math.min(15, bgBf[idx] + neb * 1.15 + grain));
+      }
+    }
+
+    function addLightning(x0, y0, angle0, steps, lenStep, dr, dg, db, seed) {
+      var x = x0, y = y0, ang = angle0, rng = seed | 0;
+      function nextR() { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng / 4294967296; }
+      for (var s = 0; s < steps; s++) {
+        var fade = 1 - s / steps;
+        ang += (nextR() - 0.5) * 1.4;
+        var nx = x + Math.cos(ang) * lenStep, ny = y + Math.sin(ang) * lenStep;
+        var nSeg = Math.ceil(lenStep) + 1;
+        for (var k = 0; k <= nSeg; k++) {
+          var px = Math.round(x + (nx - x) * (k / nSeg)), py = Math.round(y + (ny - y) * (k / nSeg));
+          if (px >= 0 && px < W && py >= 0 && py < W) {
+            var vx = px - 256, uy = py - 256;
+            if (vx < 0 || vx >= 256 || uy < 0 || uy >= 256) {
+              var i = py * W + px;
+              bgRf[i] = Math.min(15, bgRf[i] + dr * fade);
+              bgGf[i] = Math.min(15, bgGf[i] + dg * fade);
+              bgBf[i] = Math.min(15, bgBf[i] + db * fade);
+            }
+          }
+        }
+        if (s > 3 && nextR() < 0.25 && steps > 8) {
+          addLightning(nx, ny, ang + (nextR() < 0.5 ? 0.65 : -0.65), (steps - s) >> 1, lenStep * 0.85, dr * 0.72, dg * 0.72, db * 0.72, rng ^ 0x9E37);
+        }
+        x = nx; y = ny;
+      }
+    }
+    addLightning(255, 76 + 256, Math.PI + 0.12, 13, 5.2, 4.5, 5.8, 6.2, 101);
+    addLightning(255, 16 + 256, Math.PI - 0.3, 24, 6.5, 3.8, 3.2, 6.0, 202);
+    addLightning(255, 155 + 256, Math.PI + 0.08, 24, 6.5, 4.2, 2.8, 5.5, 303);
+    addLightning(512, 90 + 256, 0.05, 17, 5.5, 6.8, 1.4, 1.4, 404);
+    addLightning(512, 22 + 256, -0.25, 24, 6.5, 4.0, 4.0, 5.8, 505);
+    addLightning(512, 165 + 256, 0.08, 24, 6.5, 4.5, 3.0, 5.8, 606);
+    addLightning(256 + 175, 255, -Math.PI * 0.5, 8, 4.2, 4.0, 5.2, 5.6, 707);
+    addLightning(256 + 65, 255, -Math.PI * 0.65, 20, 6.5, 3.8, 3.0, 6.0, 808);
+    addLightning(256 + 18, 512, Math.PI * 0.72, 18, 6.5, 5.5, 2.2, 1.0, 909);
+    addLightning(256 + 225, 512, Math.PI * 0.28, 18, 6.5, 3.2, 3.0, 6.2, 919);
+
+    function paintTendril(pts, rStart, rEnd, taperTip) {
+      var maxR = Math.max(rStart, rEnd);
+      var minX = W, maxX = 0, minY = W, maxY = 0;
+      for (var i = 0; i < pts.length; i++) {
+        var px = pts[i][0], py = pts[i][1];
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (py < minY) minY = py; if (py > maxY) maxY = py;
+      }
+      var pad = Math.ceil(maxR + 6);
+      var x0 = Math.max(0, Math.floor(minX - pad)), x1 = Math.min(W - 1, Math.ceil(maxX + pad));
+      var y0 = Math.max(0, Math.floor(minY - pad)), y1 = Math.min(W - 1, Math.ceil(maxY + pad));
+      for (var wy = y0; wy <= y1; wy++) {
+        var uy = wy - 256;
+        for (var wx = x0; wx <= x1; wx++) {
+          var vx = wx - 256;
+          if (vx >= 0 && vx < 256 && uy >= 0 && uy < 256) continue;
+          var bestD2 = 1e9, bestNorm = 0, bestProg = 0;
+          for (var i = 0; i < pts.length - 1; i++) {
+            var ax = pts[i][0], ay = pts[i][1];
+            var abx = pts[i + 1][0] - ax, aby = pts[i + 1][1] - ay;
+            var len2 = abx * abx + aby * aby;
+            if (len2 < 1e-6) continue;
+            var t = ((wx - ax) * abx + (wy - ay) * aby) / len2;
+            if (t < 0) t = 0; else if (t > 1) t = 1;
+            var dx = wx - (ax + abx * t), dy = wy - (ay + aby * t), d2 = dx * dx + dy * dy;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              var invL = 1 / Math.sqrt(len2);
+              var nx = -aby * invL, ny = abx * invL;
+              if (nx * (-0.5) + ny * (-0.866) < 0) { nx = -nx; ny = -ny; }
+              bestNorm = dx * nx + dy * ny;
+              bestProg = (i + t) / (pts.length - 1);
+            }
+          }
+          var d = Math.sqrt(bestD2);
+          var localR = rStart + (rEnd - rStart) * bestProg;
+          if (taperTip && bestProg > 0.65) {
+            var tf = (bestProg - 0.65) / 0.35;
+            localR *= Math.max(0, 1 - tf * tf * 0.92);
+          }
+          var borderW = 2.6;
+          if (d <= localR + borderW) {
+            var idx = wy * W + wx;
+            if (d > localR) {
+              var cov = Math.min(1, (localR + borderW - d) / 0.7);
+              bgRf[idx] *= (1 - cov); bgGf[idx] *= (1 - cov); bgBf[idx] *= (1 - cov);
+            } else {
+              var uCoord = Math.max(-1, Math.min(1, bestNorm / Math.max(0.5, localR)));
+              var hi = Math.max(0, uCoord), sh = Math.max(0, -uCoord);
+              var shim = 0.5 + 0.5 * Math.sin(bestProg * 14.0 + rStart);
+              var cr = 13.0 + hi * (2.0 * shim) - sh * 2.2;
+              var cg = 9.5 + hi * (2.2 * shim) - sh * 2.5;
+              var cb = 10.5 + hi * (2.5 * shim) - sh * 1.8;
+              if (hi > 0.75 && shim > 0.72) { cr = 15; cg = 14; cb = 14; }
+              bgRf[idx] = Math.max(0, Math.min(15, cr));
+              bgGf[idx] = Math.max(0, Math.min(15, cg));
+              bgBf[idx] = Math.max(0, Math.min(15, cb));
+            }
+          }
+        }
+      }
+    }
+    paintTendril(sampleHermitePts([256 + 139.8, 256 + 0.5], [34, -105], [256 + 213.0, 256 + 0.5], [45, 105], 48), 4.1, 4.6, false);
+    paintTendril(sampleHermitePts([256 - 0.5, 256 + 45.0], [-115, -32], [256 - 92, 256 + 68], [-25, 120], 48).concat(
+      sampleHermitePts([256 - 92, 256 + 68], [25, 120], [256 - 0.5, 256 + 102.5], [115, 45], 48)), 4.8, 3.0, false);
+    paintTendril(sampleHermitePts([256 - 0.5, 256 + 209.5], [-145, 75], [256 - 135, 256 + 188], [-60, -90], 60), 5.2, 4.0, true);
+    paintTendril(sampleHermitePts([256 + 255.5, 256 + 49.5], [140, -65], [256 + 365, 256 + 92], [-5, 135], 50).concat(
+      sampleHermitePts([256 + 365, 256 + 92], [-5, 135], [256 + 255.5, 256 + 134.0], [-145, -18], 50)), 4.6, 3.2, false);
+    paintTendril(sampleHermitePts([256 + 255.0, 256 + 211.5], [125, 95], [256 + 375, 256 + 225], [60, -85], 60), 6.2, 4.2, true);
+
+    var extR = new Uint8Array(N), extG = new Uint8Array(N), extB = new Uint8Array(N);
+    for (var i = 0; i < N; i++) {
+      extR[i] = Math.max(0, Math.min(15, Math.round(bgRf[i])));
+      extG[i] = Math.max(0, Math.min(15, Math.round(bgGf[i])));
+      extB[i] = Math.max(0, Math.min(15, Math.round(bgBf[i])));
+    }
+    for (var uy = 192; uy <= 198; uy++) {
+      var wy = uy + 256;
+      extR[wy * W + 511] = extR[wy * W + 512];
+      extG[wy * W + 511] = extG[wy * W + 512];
+      extB[wy * W + 511] = extB[wy * W + 512];
+      extR[wy * W + 510] = (extR[wy * W + 510] + extR[wy * W + 512] + 1) >> 1;
+      extG[wy * W + 510] = (extG[wy * W + 510] + extG[wy * W + 512] + 1) >> 1;
+      extB[wy * W + 510] = (extB[wy * W + 510] + extB[wy * W + 512] + 1) >> 1;
+    }
+    for (var uy = 192; uy <= 194; uy++) {
+      var wy = uy + 256;
+      extR[wy * W + 256] = extR[wy * W + 255];
+      extG[wy * W + 256] = extG[wy * W + 255];
+      extB[wy * W + 256] = extB[wy * W + 255];
+    }
+    return [extR, extG, extB];
   }
     return { GRID_W: GRID_W, GRID_H: GRID_H, Part09Warper: Part09Warper };
   })();
