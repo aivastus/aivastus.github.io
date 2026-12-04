@@ -5499,6 +5499,7 @@
    *      mind"*) materialize in lockstep with the beats.
    */
 
+
   var SRC_W = 320;
   var HIRES_W = 640;
   var SRC_H = 256;
@@ -5534,6 +5535,69 @@
   var BLACK_ABGR = packAbgr(0, 0, 0);
   var CAP_COL1 = packAbgr(0xEB, 0xEB, 0xEB);
   var CAP_COL2 = packAbgr(0x8F, 0x8F, 0x8F);
+
+  var BOWTIE_PAT = [
+    [16, -12,  7,  4],
+    [18,  14, 10, -5],
+    [14, -22,  9,  6],
+    [20,   8,  8, -4],
+    [16, -14, 11,  5],
+    [18,  18,  7, -6],
+    [15, -26, 10,  4],
+    [22,   6,  8, -3],
+    [16, -16,  9,  5],
+    [18,  12,  8, -5],
+    [15, -18, 10,  4],
+    [20,  10,  7, -4],
+    [17, -14,  9,  5],
+    [19,  16,  8, -5],
+  ];
+
+  function fillMaskTri(mask, w, h, x0, y0, x1, y1, x2, y2) {
+    var t;
+    if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
+    if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; }
+    if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
+    if (y2 === y0) return;
+    var ys = Math.max(0, Math.ceil(y0));
+    var ye = Math.min(h - 1, Math.floor(y2));
+    var totalH = y2 - y0;
+    for (var y = ys; y <= ye; y++) {
+      var xa = x0 + (x2 - x0) * ((y - y0) / totalH);
+      var xb;
+      if (y < y1 && y1 !== y0) xb = x0 + (x1 - x0) * ((y - y0) / (y1 - y0));
+      else if (y2 !== y1) xb = x1 + (x2 - x1) * ((y - y1) / (y2 - y1));
+      else xb = x1;
+      var lx = Math.max(0, Math.ceil(xa < xb ? xa : xb));
+      var rx = Math.min(w - 1, Math.floor(xa > xb ? xa : xb));
+      var row = y * w;
+      for (var x = lx; x <= rx; x++) mask[row + x] = 1;
+    }
+  }
+
+  function drawBowtieRibbon(mask, w, h, ax, ay, bx, by, edges) {
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      var nx = e[0], ny = e[1], mx = e[2], my = e[3];
+      var r1x = mx - ax, r1y = my - ay;
+      var r2x = nx - bx, r2y = ny - by;
+      var denom = r1x * r2y - r1y * r2x;
+      if (Math.abs(denom) > 1e-6) {
+        var t = ((bx - ax) * r2y - (by - ay) * r2x) / denom;
+        if (t > 0.05 && t < 0.95) {
+          var px = ax + t * r1x;
+          var py = ay + t * r1y;
+          fillMaskTri(mask, w, h, ax, ay, bx, by, px, py);
+          fillMaskTri(mask, w, h, px, py, nx, ny, mx, my);
+        } else {
+          fillMaskTri(mask, w, h, ax, ay, bx, by, nx, ny);
+          fillMaskTri(mask, w, h, bx, by, nx, ny, mx, my);
+        }
+      }
+      ax = nx; ay = ny;
+      bx = mx; by = my;
+    }
+  }
 
   function fadeFromWhiteAbgr(targetAbgr, step) {
     if (step >= 16) return targetAbgr;
@@ -5588,6 +5652,11 @@
       this.density = new Uint8Array(CLUSTER_N * CLUSTER_N);
       this.pbTextLayer = new Uint8Array(HIRES_W * SRC_H);
       this.pbBoltsFb = new Uint8Array(SRC_W * SRC_H);
+      this.wideLoW = 0;
+      this.wideBgW = 0;
+      this.wideBg = null;
+      this.wideBoltsW = 0;
+      this.wideBoltsFb = null;
       this.bgLive = new Uint32Array(4);
       this.pbPrng = new Uint16Array(3);
       this.bolts = [];
@@ -5735,6 +5804,77 @@
       this.density.fill(0);
       this.pbBoltsFb.fill(0);
       this._initBolts();
+    };
+
+
+  Part08Void.prototype._ensureWideBg = function (loW) {
+      if (this.wideBg && this.wideBgW === loW) return;
+      this.wideBgW = loW;
+      var pad = (loW - SRC_W) >>> 1;
+      var raw = this.bgRaw;
+      var blue = new Uint8Array(loW * SRC_H);
+      for (var y = 0; y < SRC_H; y++) {
+        var sRow = y * SRC_W;
+        var dRow = y * loW + pad;
+        for (var x = 0; x < SRC_W; x++) {
+          if (raw[sRow + x] === 1) blue[dRow + x] = 1;
+        }
+      }
+
+      var rEdges = [];
+      var lEdges = [];
+      var cx = 0.0, cy = 72.0;
+      var idx = 0;
+      while (cx < pad + 48) {
+        var p = BOWTIE_PAT[idx % BOWTIE_PAT.length];
+        cx += p[0];
+        cy += p[1] - 2.2;
+        var tx = cx + p[3], ty = cy - p[2];
+        var bx = cx - p[3], by = cy + p[2];
+        rEdges.push([pad + 319 + tx, ty, pad + 319 + bx, by]);
+        lEdges.push([pad + 1 - bx, 255 - by + 3, pad + 1 - tx, 255 - ty + 3]);
+        idx++;
+      }
+      drawBowtieRibbon(blue, loW, SRC_H, pad + 319, 66, pad + 319, 78, rEdges);
+      drawBowtieRibbon(blue, loW, SRC_H, pad + 1, 180, pad + 1, 192, lEdges);
+
+      // Exact Andromeda (-1, -1) two-bitplane emboss (`!blue && nbr(+1,+1) == blue -> 3`)
+      var out = new Uint8Array(loW * SRC_H);
+      for (var y = 0; y < SRC_H; y++) {
+        var row = y * loW;
+        var orow = y * SRC_W;
+        for (var x = 0; x < loW; x++) {
+          var ox = x - pad;
+          if (ox >= 1 && ox < SRC_W) {
+            out[row + x] = raw[orow + ox];
+          } else if (blue[row + x]) {
+            out[row + x] = 1;
+          } else if (x + 1 < loW && y + 1 < SRC_H && blue[(y + 1) * loW + (x + 1)]) {
+            out[row + x] = 3;
+          } else {
+            out[row + x] = 2;
+          }
+        }
+      }
+      this.wideBg = out;
+    };
+
+
+  Part08Void.prototype._drawBoltLineW = function (fb, fbW, x0, y0, x1, y1, shade) {
+      var dx = Math.abs(x1 - x0);
+      var dy = -Math.abs(y1 - y0);
+      var sx = x0 < x1 ? 1 : -1;
+      var sy = y0 < y1 ? 1 : -1;
+      var err = dx + dy;
+      for (var steps = 0; steps < 640; steps++) {
+        if (x0 >= 0 && x0 < fbW && y0 >= 0 && y0 < SRC_H) {
+          fb[y0 * fbW + x0] |= shade;
+        }
+        if (x0 === x1 && y0 === y1) break;
+        var e2 = err * 2;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+      }
     };
 
 
@@ -5965,11 +6105,78 @@
 
       var slideRem = this.vbl < 350 ? 350 - this.vbl : 0;
       var capXSlide = Math.min(344, (slideRem * slideRem) >>> 4);
-      var clX0 = 66;
       var clY0 = this.clusterY0;
-      var bgRaw = this.bgRaw;
       var capRaw = this.capRaw;
       var density = this.density;
+
+      // Native arbitrary-aspect widescreen (`loW * 2 × 256` HIRES / `loW × 256` LoRes)
+      var wt = resolveWideTarget(width, height, this.wideLoW);
+      if (wt) {
+        var loW = wt.loW;
+        var padLo = wt.padLo;
+        this._ensureWideBg(loW);
+        var wBg = this.wideBg;
+        var clX0 = 66 + padLo;
+        var hires = wt.hires;
+
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var rowOff = sy * loW;
+          var dstBase = sy * width;
+          var inCap = sy >= 13 && sy < 43;
+          var capY = inCap ? (sy - 13) * 352 : 0;
+          var inClY = sy >= clY0 && sy < clY0 + CLUSTER_N * 2;
+          var clRow = inClY ? (((sy - clY0) >> 1) * CLUSTER_N) : 0;
+
+          if (hires) {
+            for (var sx = 0, d = dstBase; sx < loW; sx++, d += 2) {
+              var col = bgLive[wBg[rowOff + sx] & 3];
+              if (inClY && sx >= clX0 && sx < clX0 + CLUSTER_N * 2) {
+                var dv = density[clRow + ((sx - clX0) >> 1)];
+                if (dv > 0) {
+                  var rawC = dv >= 32 ? WHITE_ABGR : pal[dv];
+                  col = fadeStep < 16 ? fadeFromWhiteAbgr(rawC, fadeStep) : rawC;
+                }
+              }
+              outFb[d] = col;
+              outFb[d + 1] = col;
+            }
+            if (inCap) {
+              var xEnd = Math.min(width, 352 - capXSlide);
+              for (var hx = 0; hx < xEnd; hx++) {
+                var cv = capRaw[capY + hx + capXSlide];
+                if (cv === 1) outFb[dstBase + hx] = CAP_COL1;
+                else if (cv === 2) outFb[dstBase + hx] = CAP_COL2;
+                else if (cv === 3) outFb[dstBase + hx] = BLACK_ABGR;
+              }
+            }
+          } else {
+            for (var sx = 0; sx < loW; sx++) {
+              var col = bgLive[wBg[rowOff + sx] & 3];
+              if (inClY && sx >= clX0 && sx < clX0 + CLUSTER_N * 2) {
+                var dv = density[clRow + ((sx - clX0) >> 1)];
+                if (dv > 0) {
+                  var rawC = dv >= 32 ? WHITE_ABGR : pal[dv];
+                  col = fadeStep < 16 ? fadeFromWhiteAbgr(rawC, fadeStep) : rawC;
+                }
+              }
+              if (inCap) {
+                var cx = (sx << 1) + capXSlide;
+                if (cx < 352) {
+                  var cv = capRaw[capY + cx];
+                  if (cv === 1) col = CAP_COL1;
+                  else if (cv === 2) col = CAP_COL2;
+                  else if (cv === 3) col = BLACK_ABGR;
+                }
+              }
+              outFb[dstBase + sx] = col;
+            }
+          }
+        }
+        return;
+      }
+
+      var clX0 = 66;
+      var bgRaw = this.bgRaw;
 
       for (var dy = 0; dy < height; dy++) {
         var sy = ((dy * SRC_H) / height) | 0;
@@ -6013,6 +6220,89 @@
         ? 0
         : 56 + this.pbRevealedLines * 24;
       var textLayer = this.pbTextLayer;
+
+      // Native arbitrary-aspect widescreen for Phase B ("Use Your Perception"):
+      // Renders all 11 3D zooming lightning bolts across the entire wide screen with centered HIRES text!
+      var wt = resolveWideTarget(width, height, this.wideLoW);
+      if (wt) {
+        var loW = wt.loW;
+        var padLo = wt.padLo;
+        if (!this.wideBoltsFb || this.wideBoltsW !== loW) {
+          this.wideBoltsW = loW;
+          this.wideBoltsFb = new Uint8Array(loW * SRC_H);
+        }
+        var wBolts = this.wideBoltsFb;
+        wBolts.fill(0);
+        var halfW = loW >>> 1;
+        for (var bi = 0; bi < NUM_BOLTS; bi++) {
+          var b = this.bolts[bi];
+          var idx = b.head;
+          var stopIdx = (b.head + 7) & 7;
+          // Reconstruct live bolt projection from current state (`b.z` was decremented by 3 at end of step)
+          var z = b.z + 3;
+          var segCol = 0;
+          while (idx !== stopIdx) {
+            var xA = b.px[idx], yA = b.py[idx];
+            idx = (idx + 1) & 7;
+            var xB = b.px[idx], yB = b.py[idx];
+            if (z <= 11) break;
+            var sx0 = halfW + divTrunc(xA << 6, z);
+            var sy0 = 128 + divTrunc(yA << 6, z);
+            z -= 11;
+            if (z <= 0) break;
+            var sx1 = halfW + divTrunc(xB << 6, z);
+            var sy1 = 128 + divTrunc(yB << 6, z);
+            if (sx0 < 0 || sx0 >= loW || sx1 < 0 || sx1 >= loW ||
+                sy0 < 0 || sy0 >= SRC_H || sy1 < 0 || sy1 >= SRC_H) {
+              break;
+            }
+            segCol++;
+            this._drawBoltLineW(wBolts, loW, sx0, sy0, sx1, sy1, segCol < 7 ? segCol : 7);
+          }
+        }
+
+        var hires = wt.hires;
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var rowOff = sy * loW;
+          var hRowOff = sy * HIRES_W;
+          var dstBase = sy * width;
+          var showText = sy < revealYMax;
+
+          if (hires) {
+            for (var sx = 0, d = dstBase; sx < loW; sx++, d += 2) {
+              var bc = PB_BLUE_PAL[wBolts[rowOff + sx] & 7];
+              if (showText) {
+                var hx = (sx - padLo) << 1;
+                if (hx >= 0 && hx < HIRES_W) {
+                  var tv0 = textLayer[hRowOff + hx];
+                  var tv1 = textLayer[hRowOff + hx + 1];
+                  outFb[d] = tv0 !== 0 ? PB_TEXT_PAL[tv0 & 3] : bc;
+                  outFb[d + 1] = tv1 !== 0 ? PB_TEXT_PAL[tv1 & 3] : bc;
+                  continue;
+                }
+              }
+              outFb[d] = bc;
+              outFb[d + 1] = bc;
+            }
+          } else {
+            for (var sx = 0; sx < loW; sx++) {
+              if (showText) {
+                var hx = (sx - padLo) << 1;
+                if (hx >= 0 && hx < HIRES_W) {
+                  var tv = textLayer[hRowOff + hx];
+                  if (tv !== 0) {
+                    outFb[dstBase + sx] = PB_TEXT_PAL[tv & 3];
+                    continue;
+                  }
+                }
+              }
+              outFb[dstBase + sx] = PB_BLUE_PAL[wBolts[rowOff + sx] & 7];
+            }
+          }
+        }
+        return;
+      }
+
       var boltsFb = this.pbBoltsFb;
 
       for (var dy = 0; dy < height; dy++) {
@@ -10687,13 +10977,13 @@
     { id: 'part5_gouraud', pos: 0x0A, row: 0x00, label: '06/18 Gouraud Pulse' },
     { id: 'part6_crack',   pos: 0x0C, row: 0x22, label: '07/18 Jagged Crack Shutter' },
     { id: 'part7_beams',   pos: 0x0C, row: 0x3C, label: '08/18 Volumetric Beams' },
-    { id: 'part8_void',    pos: 0x0F, row: 0x00, label: '09/18 SHADE CLUSTER' },
-    { id: 'part8_percept', pos: 0x12, row: 0x32, label: '10/18 USE YOUR PERCEPTION' },
-    { id: 'part9_warper',  pos: 0x13, row: 0x16, label: '11/18 MOTION BLUR' },
+    { id: 'part8_void',    pos: 0x0F, row: 0x00, label: '09/18 Shade Cluster' },
+    { id: 'part8_percept', pos: 0x12, row: 0x32, label: '10/18 Use Your Perception' },
+    { id: 'part9_warper',  pos: 0x13, row: 0x16, label: '11/18 Motion Blur' },
     { id: 'part10_flash',  pos: 0x18, row: 0x00, label: '12/18 3-Beat Reveal' },
-    { id: 'part11_morph',  pos: 0x18, row: 0x0C, label: '13/18 NATURAL MOTION' },
+    { id: 'part11_morph',  pos: 0x18, row: 0x0C, label: '13/18 Natural Motion' },
     { id: 'part11_ball',   pos: 0x1C, row: 0x3C, label: '14/18 Celtic Swirl Ball' },
-    { id: 'part12_plasma', pos: 0x20, row: 0x00, label: '15/18 PLASMA ZOOM' },
+    { id: 'part12_plasma', pos: 0x20, row: 0x00, label: '15/18 Plasma Zoom' },
     { id: 'part13_scroller', pos: 0x24, row: 0x00, label: '16/18 Raytraced Scroller' },
     { id: 'part14_fly',    pos: 0x27, row: 0x2E, label: '17/18 Flying 3D Triangle' },
     { id: 'part14_end',    pos: 0x27, row: 0x3F, label: '18/18 End Screen' },
@@ -10781,18 +11071,18 @@
         case ActiveStage.PART7_BEAMS: return '08/18: Volumetric Light Beams ($0C:3C)';
         case ActiveStage.PART8_VOID:
           return this.part8.inPhaseB
-            ? '10/18: USE YOUR PERCEPTION ($12:32)'
-            : '09/18: SHADE CLUSTER ($0F:00)';
-        case ActiveStage.PART9_WARPER: return '11/18: MOTION BLUR ($13:16)';
+            ? '10/18: Use Your Perception ($12:32)'
+            : '09/18: Shade Cluster ($0F:00)';
+        case ActiveStage.PART9_WARPER: return '11/18: Motion Blur ($13:16)';
         case ActiveStage.PART10_FLASH: return '12/18: 3-Beat Title Reveal ($18:00)';
         case ActiveStage.PART11_MORPH:
           return this.part11.isSpherePhase
             ? '14/18: Celtic Swirl Ball ($1C:3C)'
-            : '13/18: NATURAL MOTION (3D Lamp) ($18:0C)';
-        case ActiveStage.PART12_PLASMA: return '15/18: PLASMA ZOOM ($20:00)';
+            : '13/18: Natural Motion (3D Lamp) ($18:0C)';
+        case ActiveStage.PART12_PLASMA: return '15/18: Plasma Zoom ($20:00)';
         case ActiveStage.PART13_SCROLLER: return '16/18: Raytraced Scroller ($24:00)';
         case ActiveStage.PART14_FLY: return '17/18: Flying 3D Triangle ($27:2E)';
-        case ActiveStage.PART14_END: return '18/18: End Screen (NEXUS 7 / MCMXCIV)';
+        case ActiveStage.PART14_END: return '18/18: End Screen (Nexus 7)';
         default: return 'Nexus 7';
       }
     };
@@ -10955,6 +11245,10 @@
         this.part7.render(outFb, width, height);
         return;
       }
+      if (this.prevStage === ActiveStage.PART8_VOID) {
+        this.part8.render(outFb, width, height);
+        return;
+      }
       if (this.prevStage === ActiveStage.PART9_WARPER) {
         this.part9.render(outFb, width, height);
         return;
@@ -11051,6 +11345,7 @@
       this.part6.wideLoW = w;
       this.part6.wideEnabled = on;
       this.part7.wideLoW = w;
+      this.part8.wideLoW = w;
       this.part9.wideLoW = w;
       this.part9.wideEnabled = on;
       this.part10.wideLoW = w;
