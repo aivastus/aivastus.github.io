@@ -3611,6 +3611,11 @@
   var SRC_H = 256;
   var BUF_W = 336;
   var BUF_X_OFF = 16;
+  var WIDE_LO_W = 424;
+  var WIDE_HIRES_W = 848;
+  var WIDE_PAD_LO = 52;
+  var WIDE_BUF_W = 440; // 16 overscan + 424 active 16:9 width
+  var WIDE_MAX_X = WIDE_BUF_W - 1;
 
   var CRACK_PTS = [
     [160, 0], [190, 32], [158, 64], [147, 96], [166, 128],
@@ -3655,6 +3660,33 @@
     return [clamp(qx, 0, 0x14F), clamp(qy, 0, 255)];
   }
 
+  function castRayToWideBorder(px, py) {
+    var ox = 160 + WIDE_PAD_LO, oy = 128;
+    var dx = px - ox, dy = py - oy;
+    var qx, qy;
+
+    if (dy === 0) {
+      qy = oy;
+      qx = dx < 0 ? 0 : (dx > 0 ? WIDE_MAX_X : ox);
+      return [qx, qy];
+    } else if (dy < 0) {
+      qx = ox + divTrunc(dx * oy, -dy);
+      qy = 0;
+    } else {
+      qx = ox + divTrunc(dx * (255 - oy), dy);
+      qy = 255;
+    }
+
+    if (qx < 0) {
+      qy = oy + divTrunc((qy - oy) * ox, -(qx - ox));
+      qx = 0;
+    } else if (qx > WIDE_MAX_X) {
+      qy = oy + divTrunc((qy - oy) * (WIDE_MAX_X - ox), qx - ox);
+      qx = WIDE_MAX_X;
+    }
+    return [clamp(qx, 0, WIDE_MAX_X), clamp(qy, 0, 255)];
+  }
+
 
   /** @param {Record<string, Uint8Array>} assets */
   function Part06Crack(assets) {
@@ -3687,6 +3719,10 @@
       this.beamMask = new Uint8Array(SRC_W * SRC_H);
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.livePal = new Uint32Array(32);
+      this.wingBgCol = packAbgr(0, 0, 0);
+      this.wideEnabled = false;
+      this.wideEdgeBits = null;
+      this.wideBeamMask = null;
       this.prng = new Uint16Array(4);
       this.beams = [];
       for (var bi = 0; bi < 18; bi++) {
@@ -3709,8 +3745,46 @@
       }
       this.edgeBits.fill(0);
       this.beamMask.fill(0);
+      if (this.wideEdgeBits) this.wideEdgeBits.fill(0);
+      if (this.wideBeamMask) this.wideBeamMask.fill(0);
       this.canvas.fill(packAbgr(0, 0, 0));
       this._updatePalette();
+    };
+
+
+  Part06Crack.prototype._plotWideXorEdge = function (plane, x0In, y0In, x1In, y1In) {
+      var x0 = clamp(x0In, 0, WIDE_MAX_X);
+      var y0 = clamp(y0In, 0, SRC_H - 1);
+      var x1 = clamp(x1In, 0, WIDE_MAX_X);
+      var y1 = clamp(y1In, 0, SRC_H - 1);
+      if (y0 > y1) {
+        var t = x0; x0 = x1; x1 = t;
+        t = y0; y0 = y1; y1 = t;
+      }
+      var dy = y1 - y0;
+      if (dy <= 0) return;
+
+      var bit = 1 << plane;
+      var buf = this.wideEdgeBits;
+      var stepFp = divTrunc((x1 - x0) << 16, dy);
+      var xFp = x0 << 16;
+      for (var y = y0; y < y1; y++) {
+        xFp = (xFp + stepFp) | 0;
+        var xi = clamp(xFp >> 16, 0, WIDE_MAX_X);
+        buf[y * WIDE_BUF_W + xi] ^= bit;
+      }
+    };
+
+
+  Part06Crack.prototype._plotWideRightBorderEdge = function (plane, y0In, y1In) {
+      var y0 = clamp(y0In, 0, SRC_H - 1);
+      var y1 = clamp(y1In, 0, SRC_H - 1);
+      if (y0 > y1) { var t = y0; y0 = y1; y1 = t; }
+      var bit = 1 << plane;
+      var buf = this.wideEdgeBits;
+      for (var y = y0; y < y1; y++) {
+        buf[y * WIDE_BUF_W + WIDE_MAX_X] ^= bit;
+      }
     };
 
 
@@ -3810,6 +3884,23 @@
           if (qLo[0] === 0x14F || qHi[0] === 0x14F) {
             this._plotRightBorderEdge(pl, qLo[1], qHi[1]);
           }
+
+          if (this.wideEnabled) {
+            if (!this.wideEdgeBits) {
+              this.wideEdgeBits = new Uint8Array(SRC_H * WIDE_BUF_W);
+              this.wideBeamMask = new Uint8Array(WIDE_LO_W * SRC_H);
+            }
+            var wpHiX = pHiX + WIDE_PAD_LO;
+            var wpLoX = pLoX + WIDE_PAD_LO;
+            var wqHi = castRayToWideBorder(wpHiX, pHiY);
+            var wqLo = castRayToWideBorder(wpLoX, pLoY);
+            this._plotWideXorEdge(pl, wpLoX, pLoY, wpHiX, pHiY);
+            this._plotWideXorEdge(pl, wpHiX, pHiY, wqHi[0], wqHi[1]);
+            this._plotWideXorEdge(pl, wqLo[0], wqLo[1], wpLoX, pLoY);
+            if (wqLo[0] === WIDE_MAX_X || wqHi[0] === WIDE_MAX_X) {
+              this._plotWideRightBorderEdge(pl, wqLo[1], wqHi[1]);
+            }
+          }
         }
 
         bm.phase += 2;
@@ -3834,6 +3925,27 @@
         }
         for (var x = BUF_X_OFF - 1; x >= 0; x--) {
           if (eBuf[eBase + x] !== 0) eBuf[eBase + x] = 0;
+        }
+      }
+
+      if (this.wideEnabled && this.wideEdgeBits) {
+        var wMask = this.wideBeamMask;
+        var wBuf = this.wideEdgeBits;
+        for (var y = 0; y < SRC_H; y++) {
+          var eBase = y * WIDE_BUF_W;
+          var mBase = y * WIDE_LO_W;
+          var fill = 0;
+          for (var x = WIDE_BUF_W - 1; x >= BUF_X_OFF; x--) {
+            var e = wBuf[eBase + x];
+            wMask[mBase + (x - BUF_X_OFF)] = fill;
+            if (e !== 0) {
+              fill ^= e;
+              wBuf[eBase + x] = 0;
+            }
+          }
+          for (var x = BUF_X_OFF - 1; x >= 0; x--) {
+            if (wBuf[eBase + x] !== 0) wBuf[eBase + x] = 0;
+          }
         }
       }
     };
@@ -3865,6 +3977,8 @@
         var b = clamp((((cb - 255) * d0) >> 7) + 255, 0, 255);
         live[i] = packAbgr(r, g, b);
       }
+      var w0 = clamp(((-255 * d0) >> 7) + 255, 0, 255);
+      this.wingBgCol = packAbgr(w0, w0, w0);
     };
 
 
@@ -3874,6 +3988,72 @@
       var bgPx = this.bgPixels;
       var beamMask = this.beamMask;
       var pal = this.livePal;
+
+      // Native 16:9 widescreen (`848×256` HIRES / `424×256` LoRes):
+      // Keeps `part04_bg.bin` centered in 4:3 while casting all 18 volumetric rays and
+      // the final `#FFFFFF` whiteout seamlessly across the entire 16:9 screen into Part 7!
+      if (height === SRC_H && (width === WIDE_HIRES_W || width === WIDE_LO_W)) {
+        this.wideEnabled = true;
+        var wMask = this.wideBeamMask;
+        var wingBg = this.wingBgCol;
+        var hires = width === WIDE_HIRES_W;
+
+        for (var y = 0; y < SRC_H; y++) {
+          var cx = crackX[y];
+          var leftEdge = cx - sep;
+          var rightEdge = cx + sep;
+          var rowBase = y * SRC_W;
+          var wRowBase = y * WIDE_LO_W;
+          var dstBase = y * width;
+          var leftEnd = leftEdge < 0 ? 0 : (leftEdge > SRC_W ? SRC_W : leftEdge);
+          var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > SRC_W ? SRC_W : rightEdge + 1);
+
+          // Left wing (`wx = 0..51`)
+          for (var wx = 0; wx < WIDE_PAD_LO; wx++) {
+            var bm = wMask ? wMask[wRowBase + wx] : 0;
+            var c = bm === 0 ? wingBg : pal[((bm >>> 1) << 3) + (bm & 1) * 3];
+            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
+            else outFb[dstBase + wx] = c;
+          }
+          // Center 320px (`wx = 52..371`, bit-exact 4:3)
+          for (var x = 0; x < leftEnd; x++) {
+            var bm = beamMask[rowBase + x];
+            var sx = x + sep;
+            var bg = sx < SRC_W ? bgPx[rowBase + sx] : 2;
+            var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
+            var c = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
+            var wx = WIDE_PAD_LO + x;
+            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
+            else outFb[dstBase + wx] = c;
+          }
+          for (var x = leftEnd; x < midEnd; x++) {
+            var bm = beamMask[rowBase + x];
+            var c = pal[((bm >>> 1) << 3) + 6 + (bm & 1)];
+            var wx = WIDE_PAD_LO + x;
+            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
+            else outFb[dstBase + wx] = c;
+          }
+          for (var x = midEnd; x < SRC_W; x++) {
+            var bm = beamMask[rowBase + x];
+            var sx = x - sep;
+            var bg = sx >= 0 ? bgPx[rowBase + sx] : 2;
+            var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
+            var c = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
+            var wx = WIDE_PAD_LO + x;
+            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
+            else outFb[dstBase + wx] = c;
+          }
+          // Right wing (`wx = 372..423`)
+          for (var wx = WIDE_PAD_LO + SRC_W; wx < WIDE_LO_W; wx++) {
+            var bm = wMask ? wMask[wRowBase + wx] : 0;
+            var c = bm === 0 ? wingBg : pal[((bm >>> 1) << 3) + (bm & 1) * 3];
+            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
+            else outFb[dstBase + wx] = c;
+          }
+        }
+        return;
+      }
+
       var canvas = this.canvas;
 
       for (var y = 0; y < SRC_H; y++) {
@@ -3973,6 +4153,10 @@
 
   var SRC_W = 320;
   var SRC_H = 256;
+  var WIDE_LO_W = 424; // 52 left + 320 center + 52 right (exact PAL 16:9 LoRes)
+  var WIDE_HIRES_W = 848;
+  var WIDE_PAD_LO = 52;
+  var WIDE_DSTRIDE = WIDE_LO_W + 1;
 
   var INIT_CX = 100;
   var INIT_CY = 128;
@@ -4016,6 +4200,9 @@
       this.portalMask = new Uint8Array(SRC_W * SRC_H);
       this.canvas = new Uint32Array(SRC_W * SRC_H);
       this.livePal64 = new Uint32Array(64);
+      this.wingPal4 = new Uint32Array(4); // Wing beam palette (bc=0 pure black -> #FFFFFF on glare; bc=1..3 beam glow)
+      this.wideBeamDelta = null;
+      this.wideCanvas = null;
       this.emittersRot = [];
       for (var ei = 0; ei < 6; ei++) {
         this.emittersRot.push({ x: 0, y: 0, z: 1 });
@@ -4136,10 +4323,26 @@
         var b = clamp(255 + divTrunc((cb - 255) * d0, 10), 0, 255);
         live[i] = packAbgr(r, g, b);
       }
+
+      // 16:9 side-wing palette: bc=0 is pure black (`#000000`) when idle and blooms to `#FFFFFF`
+      // in exact lockstep with camera glare `d0`; bc=1..3 match the glowing beam tiers `live[2, 4, 6]`!
+      var w0 = clamp(255 + divTrunc(-255 * d0, 10), 0, 255);
+      this.wingPal4[0] = packAbgr(w0, w0, w0);
+      this.wingPal4[1] = live[2];
+      this.wingPal4[2] = live[4];
+      this.wingPal4[3] = live[6];
     };
 
 
   Part07Beams.prototype.render = function (outFb, width, height) {
+      // Native 16:9 widescreen (`848×256` HIRES / `424×256` LoRes):
+      // Keeps `part04_bg.bin` respectfully centered in 4:3 while casting all 6 volumetric
+      // searchlight cones and full-screen camera-glare flashes all the way across 16:9!
+      if (height === SRC_H && (width === WIDE_HIRES_W || width === WIDE_LO_W)) {
+        this._renderWide(outFb, width);
+        return;
+      }
+
       // Note: `beamDelta` and `portalMask` are cleared on-the-fly during Step 3!
       var cxB = this.drawCx;
       var cyB = this.drawCy;
@@ -4380,6 +4583,232 @@
         var dRow = y * dStride;
         beamDelta[dRow + ix0]++;
         beamDelta[dRow + ix1 + 1]--;
+      }
+    };
+
+
+  Part07Beams.prototype._fillBeamTriW = function (beamDelta, dStride, maxW, x0, y0, x1, y1, x2, y2) {
+      var t;
+      if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
+      if (y1 > y2) { t = x1; x1 = x2; x2 = t; t = y1; y1 = y2; y2 = t; }
+      if (y0 > y1) { t = x0; x0 = x1; x1 = t; t = y0; y0 = y1; y1 = t; }
+
+      var totalH = y2 - y0;
+      if (totalH < 0.5) return;
+
+      var iyStart = Math.max(0, Math.ceil(y0));
+      var iyEnd = Math.min(SRC_H - 1, Math.floor(y2));
+      if (iyStart > iyEnd) return;
+
+      for (var y = iyStart; y <= iyEnd; y++) {
+        var xa = x0 + (x2 - x0) * ((y - y0) / totalH);
+        var xb;
+        if (y < y1 && (y1 - y0) >= 0.5) {
+          xb = x0 + (x1 - x0) * ((y - y0) / (y1 - y0));
+        } else if ((y2 - y1) >= 0.5) {
+          xb = x1 + (x2 - x1) * ((y - y1) / (y2 - y1));
+        } else {
+          xb = x1;
+        }
+        var ix0 = Math.max(0, Math.ceil(xa < xb ? xa : xb));
+        var ix1 = Math.min(maxW - 1, Math.floor(xa > xb ? xa : xb));
+        if (ix0 > ix1) continue;
+
+        var dRow = y * dStride;
+        beamDelta[dRow + ix0]++;
+        beamDelta[dRow + ix1 + 1]--;
+      }
+    };
+
+
+  Part07Beams.prototype._renderWide = function (outFb, width) {
+      if (!this.wideBeamDelta) {
+        this.wideBeamDelta = new Int8Array(SRC_H * WIDE_DSTRIDE);
+        this.wideCanvas = new Uint32Array(WIDE_LO_W * SRC_H);
+      }
+      var wDelta = this.wideBeamDelta;
+      var cxB = this.drawCx;
+      var cyB = this.drawCy;
+      var scB = this.drawScale;
+      var sphR = (160 * scB) >> 8;
+      var sphR2 = sphR * sphR;
+
+      // 1. Cast all 6 volumetric searchlight cones across full 424-wide 16:9 canvas
+      for (var i = 0; i < 6; i++) {
+        var e = this.emittersRot[i];
+        var dxF = (e.x * scB) >> 8;
+        var dyF = (e.y * scB) >> 8;
+        var lenXy = Math.sqrt(dxF * dxF + dyF * dyF);
+        if (lenXy < 2.0) continue;
+
+        var px = cxB + dxF;
+        var py = cyB + dyF;
+        var rPortal = (180.0 * scB) / (e.z + 800);
+
+        var ux = dxF / lenXy;
+        var uy = dyF / lenXy;
+        var tx = -uy * rPortal;
+        var ty = ux * rPortal;
+
+        var bx0 = px + tx, by0 = py + ty;
+        var bx1 = px - tx, by1 = py - ty;
+
+        var q0x = bx0 + dxF, q0y = by0 + dyF;
+        var q1x = bx1 + dxF, q1y = by1 + dyF;
+        var flare = 138.0 / 128.0;
+        var q0xW = q1x + (q0x - q1x) * flare;
+        var q0yW = q1y + (q0y - q1y) * flare;
+        var q1xW = q0x + (q1x - q0x) * flare;
+        var q1yW = q0y + (q1y - q0y) * flare;
+
+        var r0x = q0xW - bx0, r0y = q0yW - by0;
+        var r0Len = Math.max(1.0, Math.sqrt(r0x * r0x + r0y * r0y));
+        var r1x = q1xW - bx1, r1y = q1yW - by1;
+        var r1Len = Math.max(1.0, Math.sqrt(r1x * r1x + r1y * r1y));
+
+        var farDist = 560.0;
+        var fx0 = bx0 + (r0x / r0Len) * farDist;
+        var fy0 = by0 + (r0y / r0Len) * farDist;
+        var fx1 = bx1 + (r1x / r1Len) * farDist;
+        var fy1 = by1 + (r1y / r1Len) * farDist;
+
+        this._fillBeamTriW(wDelta, WIDE_DSTRIDE, WIDE_LO_W, bx0 + WIDE_PAD_LO, by0, bx1 + WIDE_PAD_LO, by1, fx1 + WIDE_PAD_LO, fy1);
+        this._fillBeamTriW(wDelta, WIDE_DSTRIDE, WIDE_LO_W, bx0 + WIDE_PAD_LO, by0, fx1 + WIDE_PAD_LO, fy1, fx0 + WIDE_PAD_LO, fy0);
+      }
+
+      // 2. Front-facing glowing portal ellipses (always inside centered 320×256 sphere area)
+      var portalMask = this.portalMask;
+      for (var i = 0; i < 6; i++) {
+        var e = this.emittersRot[i];
+        if (e.z >= 0) continue;
+        var dxF = (e.x * scB) >> 8;
+        var dyF = (e.y * scB) >> 8;
+        var px = cxB + dxF;
+        var py = cyB + dyF;
+        var rMaj = (180.0 * scB) / (e.z + 800);
+        var cosTilt = Math.max(0.12, -e.z / 150.0);
+        var rMin = rMaj * cosTilt;
+
+        var lenXy = Math.sqrt(dxF * dxF + dyF * dyF);
+        var ux = lenXy > 0.001 ? dxF / lenXy : 1.0;
+        var uy = lenXy > 0.001 ? dyF / lenXy : 0.0;
+
+        var bound = Math.ceil(rMaj) + 1;
+        var ix0 = Math.max(0, Math.floor(px) - bound);
+        var ix1 = Math.min(SRC_W - 1, Math.ceil(px) + bound);
+        var iy0 = Math.max(0, Math.floor(py) - bound);
+        var iy1 = Math.min(SRC_H - 1, Math.ceil(py) + bound);
+
+        var invMaj2 = 1.0 / (rMaj * rMaj);
+        var invMin2 = 1.0 / (rMin * rMin);
+        var qA = ux * ux * invMin2 + uy * uy * invMaj2;
+        var qBk = 2.0 * ux * uy * (invMin2 - invMaj2);
+        var qCk = uy * uy * invMin2 + ux * ux * invMaj2;
+        var inv2A = 0.5 / qA;
+
+        for (var y = iy0; y <= iy1; y++) {
+          var ry = y - py;
+          var qB = qBk * ry;
+          var qC = qCk * ry * ry - 1.0;
+          var disc = qB * qB - 4.0 * qA * qC;
+          if (disc < 0) continue;
+          var sd = Math.sqrt(disc);
+          var x0 = Math.ceil(px + (-qB - sd) * inv2A);
+          var x1 = Math.floor(px + (-qB + sd) * inv2A);
+          if (x0 < ix0) x0 = ix0;
+          if (x1 > ix1) x1 = ix1;
+          while (x0 > ix0) {
+            var rx = (x0 - 1) - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) x0--; else break;
+          }
+          while (x0 <= x1) {
+            var rx = x0 - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) break; else x0++;
+          }
+          while (x1 < ix1) {
+            var rx = (x1 + 1) - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) x1++; else break;
+          }
+          while (x1 >= x0) {
+            var rx = x1 - px;
+            var al = rx * ux + ry * uy;
+            var pe = -rx * uy + ry * ux;
+            if (al * al * invMin2 + pe * pe * invMaj2 <= 1.0) break; else x1--;
+          }
+          if (x0 <= x1) {
+            var rowBase = y * SRC_W;
+            portalMask.fill(1, rowBase + x0, rowBase + x1 + 1);
+          }
+        }
+      }
+
+      // 3. Compose full 424×256 (or direct 848×256 HIRES) + clear `wDelta` & `portalMask` on the fly
+      var bgShifted = this.bgShifted;
+      var pal64 = this.livePal64;
+      var wPal = this.wingPal4;
+      var hires = width === WIDE_HIRES_W;
+
+      for (var y = 0; y < SRC_H; y++) {
+        var dy = y - cyB;
+        var rem = sphR2 - dy * dy;
+        var rowBase = y * SRC_W;
+        var dRow = y * WIDE_DSTRIDE;
+        var dstBase = y * width;
+        var bc = 0;
+
+        // Left wing (`wx = 0..51`): pure black (blooming white on glare) + extended searchlight beams!
+        for (var wx = 0; wx < WIDE_PAD_LO; wx++) {
+          var d = wDelta[dRow + wx];
+          if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+          var c = wPal[bc < 3 ? bc : 3];
+          if (hires) {
+            var o = dstBase + (wx << 1);
+            outFb[o] = c; outFb[o + 1] = c;
+          } else {
+            outFb[dstBase + wx] = c;
+          }
+        }
+
+        // Center 320px (`wx = 52..371`, `x = 0..319`): 100% bit-exact original Amiga composition!
+        var half = rem >= 0 ? Math.floor(Math.sqrt(rem)) : -1;
+        var sx0 = rem >= 0 ? (cxB - half > 0 ? cxB - half : 0) : 320;
+        var sx1 = rem >= 0 ? (cxB + half < SRC_W - 1 ? cxB + half : SRC_W - 1) : -1;
+        for (var x = 0; x < SRC_W; x++) {
+          var wx = WIDE_PAD_LO + x;
+          var d = wDelta[dRow + wx];
+          if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+          var idx = rowBase + x;
+          var p = portalMask[idx];
+          if (p !== 0) portalMask[idx] = 0;
+          var sphBit = (x >= sx0 && x <= sx1) ? 8 : 0;
+          var c = pal64[bgShifted[idx] | sphBit | ((bc < 3 ? bc : 3) << 1) | p];
+          if (hires) {
+            var o = dstBase + (wx << 1);
+            outFb[o] = c; outFb[o + 1] = c;
+          } else {
+            outFb[dstBase + wx] = c;
+          }
+        }
+
+        // Right wing (`wx = 372..423`): pure black (blooming white on glare) + extended searchlight beams!
+        for (var wx = WIDE_PAD_LO + SRC_W; wx < WIDE_LO_W; wx++) {
+          var d = wDelta[dRow + wx];
+          if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+          var c = wPal[bc < 3 ? bc : 3];
+          if (hires) {
+            var o = dstBase + (wx << 1);
+            outFb[o] = c; outFb[o + 1] = c;
+          } else {
+            outFb[dstBase + wx] = c;
+          }
+        }
+        wDelta[dRow + WIDE_LO_W] = 0;
       }
     };
     return { Part07Beams: Part07Beams };
@@ -9704,6 +10133,14 @@
         this.part3.render(outFb, width, height);
         return;
       }
+      if (this.prevStage === ActiveStage.PART6_CRACK) {
+        this.part6.render(outFb, width, height);
+        return;
+      }
+      if (this.prevStage === ActiveStage.PART7_BEAMS) {
+        this.part7.render(outFb, width, height);
+        return;
+      }
       if (this.prevStage === ActiveStage.PART9_WARPER) {
         this.part9.render(outFb, width, height);
         return;
@@ -9785,6 +10222,7 @@
   /** Enables/disables stateful 16:9 widescreen buffers (Part 9 ring + Part 12 fractal). */
   DemoEngine.prototype.setWidescreenHint = function (enabled) {
       var on = !!enabled;
+      this.part6.wideEnabled = on;
       this.part9.wideEnabled = on;
       this.part12.wideEnabled = on;
     };
