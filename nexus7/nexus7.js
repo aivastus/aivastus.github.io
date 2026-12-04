@@ -1823,13 +1823,7 @@
       }
     };
 
-  /**
-   * Generates self-contained source code for a Web Audio `AudioWorkletProcessor`
-   * wrapping `ModPlayer`. Works identically in both modular ES dev mode and the
-   * single-file self-contained JS bundle (loaded via an inline `Blob` URL).
-   * @returns {string}
-   */
-  function buildModPlayerWorkletCode() {
+  function buildModPlayerPreamble() {
     var vibArr = [];
     for (var i = 0; i < VIBRATO_SINE.length; i++) vibArr.push(VIBRATO_SINE[i]);
     var modSrc = ModPlayer.toString();
@@ -1852,6 +1846,73 @@
       makeChannel.toString(),
       modSrc,
       protoLines.join('\n'),
+    ];
+  }
+
+  /**
+   * Generates self-contained source code for an off-thread `Worker` that pre-renders
+   * stereo PCM chunks for `AudioBufferSourceNode` streaming (eliminates main-thread synthesis stalls).
+   * @returns {string}
+   */
+  function buildModWorkerCode() {
+    return buildModPlayerPreamble().concat([
+      'var player = null;',
+      'var curGen = 0;',
+      'function produceChunk(chunkVbls) {',
+      '  if (!player) return;',
+      '  var frames = player.samplesPerTick * chunkVbls;',
+      '  var outL = new Float32Array(frames);',
+      '  var outR = new Float32Array(frames);',
+      '  var swList = new Int32Array(chunkVbls);',
+      '  var idx = 0;',
+      '  player.renderStereoF32(outL, outR, function (sw) {',
+      '    if (idx < chunkVbls) swList[idx++] = sw;',
+      '  });',
+      '  self.postMessage({',
+      "    type: 'chunk', gen: curGen, vbls: idx, frames: frames,",
+      '    lBuf: outL.buffer, rBuf: outR.buffer, swBuf: swList.buffer',
+      '  }, [outL.buffer, outR.buffer, swList.buffer]);',
+      '}',
+      'self.onmessage = function (ev) {',
+      '  var msg = ev.data;',
+      '  if (!msg) return;',
+      "  if (msg.type === 'init') {",
+      '    player = new ModPlayer(new Uint8Array(msg.modBuffer), msg.sampleRate);',
+      '    curGen = msg.gen | 0;',
+      "    if (typeof msg.pos === 'number') player.seek(msg.pos, msg.row || 0);",
+      '    if (msg.skipVbls > 0) {',
+      '      var dL = new Float32Array(player.samplesPerTick * msg.skipVbls);',
+      '      var dR = new Float32Array(dL.length);',
+      '      player.renderStereoF32(dL, dR);',
+      '    }',
+      '    var n = msg.count || 0;',
+      '    for (var i = 0; i < n; i++) produceChunk(msg.chunkVbls || 10);',
+      "  } else if (msg.type === 'seek' && player) {",
+      '    curGen = msg.gen | 0;',
+      '    player.seek(msg.pos, msg.row || 0);',
+      '    if (msg.skipVbls > 0) {',
+      '      var dL2 = new Float32Array(player.samplesPerTick * msg.skipVbls);',
+      '      var dR2 = new Float32Array(dL2.length);',
+      '      player.renderStereoF32(dL2, dR2);',
+      '    }',
+      '    var n2 = msg.count || 0;',
+      '    for (var j = 0; j < n2; j++) produceChunk(msg.chunkVbls || 10);',
+      "  } else if (msg.type === 'more' && player && (msg.gen | 0) === curGen) {",
+      '    var n3 = msg.count || 1;',
+      '    for (var k = 0; k < n3; k++) produceChunk(msg.chunkVbls || 10);',
+      '  }',
+      '};',
+    ]).join('\n');
+  }
+
+  /**
+   * Generates self-contained source code for a Web Audio `AudioWorkletProcessor`
+   * wrapping `ModPlayer`. Works identically in both modular ES dev mode and the
+   * single-file self-contained JS bundle (loaded via an inline `Blob` URL).
+   * @returns {string}
+   */
+  function buildModPlayerWorkletCode() {
+    return buildModPlayerPreamble().concat([
       'class Nexus7ModWorklet extends AudioWorkletProcessor {',
       '  constructor() {',
       '    super();',
@@ -1894,11 +1955,11 @@
       '  }',
       '}',
       "registerProcessor('nexus7-mod-worklet', Nexus7ModWorklet);",
-    ].join('\n');
+    ]).join('\n');
   }
-    return { PAL_VBL_HZ: PAL_VBL_HZ, ModPlayer: ModPlayer, buildModPlayerWorkletCode: buildModPlayerWorkletCode };
+    return { PAL_VBL_HZ: PAL_VBL_HZ, ModPlayer: ModPlayer, buildModWorkerCode: buildModWorkerCode, buildModPlayerWorkletCode: buildModPlayerWorkletCode };
   })();
-  var PAL_VBL_HZ = __mod3.PAL_VBL_HZ, ModPlayer = __mod3.ModPlayer, buildModPlayerWorkletCode = __mod3.buildModPlayerWorkletCode;
+  var PAL_VBL_HZ = __mod3.PAL_VBL_HZ, ModPlayer = __mod3.ModPlayer, buildModWorkerCode = __mod3.buildModWorkerCode, buildModPlayerWorkletCode = __mod3.buildModPlayerWorkletCode;
 
   /* ==========================================================================
    * MODULE: web/js/engine/part01_intro.js
@@ -2548,6 +2609,10 @@
       this.camY = 0x01000000;
       this.dirX = 0;
       this.dirY = 0;
+      this.prevCamX = this.camX;
+      this.prevCamY = this.camY;
+      this.prevYawAcc = 0;
+      this.hasPrevVoxel = false;
       this.voxelVbl = 0;
       this.glitchVbl = 0;
       this.flashWhite = false;
@@ -2656,10 +2721,25 @@
       var s2 = this.sin4k[(this.ang2 >>> 2) & 0x0FFF];
       var s3 = this.sin4k[(this.ang3 >>> 2) & 0x0FFF];
 
+      var oldCamX = this.camX;
+      var oldCamY = this.camY;
+      var oldYawAcc = this.yawAcc;
+
       this.camX = ((s0 << 7) + 0x01000000) | 0;
       this.camY = ((s1 << 7) + 0x01000000) | 0;
       this.yawAcc3 = (this.yawAcc3 + (((s2 + s3) | 0) >> 8)) | 0;
       this.yawAcc = divTrunc(this.yawAcc3, 3);
+
+      if (!this.hasPrevVoxel) {
+        this.prevCamX = this.camX;
+        this.prevCamY = this.camY;
+        this.prevYawAcc = this.yawAcc;
+        this.hasPrevVoxel = true;
+      } else {
+        this.prevCamX = oldCamX;
+        this.prevCamY = oldCamY;
+        this.prevYawAcc = oldYawAcc;
+      }
 
       var yawIdx = (this.yawAcc >>> 2) & 0x0FFF;
       this.dirX = this.sin4k[yawIdx];
@@ -2942,7 +3022,23 @@
 
 
   /** Renders the active 640×256 PAL crop (`x = 64..703`) or 16:9 `848×256` (`424×256`) + logo. */
-  Part02Voxel.prototype.renderVoxel = function (outFb, width, height) {
+  Part02Voxel.prototype.renderVoxel = function (outFb, width, height, alpha = 0) {
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevVoxel && !this.flashWhite) ? alpha : 0;
+      var origCamX = this.camX;
+      var origCamY = this.camY;
+      var origDirX = this.dirX;
+      var origDirY = this.dirY;
+      if (a > 0) {
+        var interpYaw = (this.prevYawAcc + Math.round((this.yawAcc - this.prevYawAcc) * a)) | 0;
+        var yawIdx = (interpYaw >>> 2) & 0x0FFF;
+        this.camX = (this.prevCamX + Math.round((this.camX - this.prevCamX) * a)) | 0;
+        this.camY = (this.prevCamY + Math.round((this.camY - this.prevCamY) * a)) | 0;
+        this.dirX = this.sin4k[yawIdx];
+        this.dirY = this.sin4k[yawIdx + 1024];
+        this.voxelDirty = true;
+        this.wideDirty = true;
+      }
+
       var skyCol = this.livePal[31];
       var voxelCol = this.livePal[0];
       var pal = this.livePal;
@@ -2957,6 +3053,11 @@
           this.wideDirty = false;
           this._buildWideRayFan(wCols);
           this._raycastWidePlane(wCols);
+        }
+        if (a > 0) {
+          this.camX = origCamX; this.camY = origCamY;
+          this.dirX = origDirX; this.dirY = origDirY;
+          this.voxelDirty = true; this.wideDirty = true;
         }
         var plane = this.widePlane;
         var logoXByte = wCols - LOGO_W_BYTES;
@@ -3041,6 +3142,11 @@
         this.voxelDirty = false;
         this._buildRayFan();
         this._raycastVoxelPlane();
+      }
+      if (a > 0) {
+        this.camX = origCamX; this.camY = origCamY;
+        this.dirX = origDirX; this.dirY = origDirY;
+        this.voxelDirty = true; this.wideDirty = true;
       }
       var plane = this.voxelPlane;
 
@@ -3475,10 +3581,24 @@
       this.axisX = initAx[0];
       this.axisY = initAx[1];
       this.axisZ = initAx[2];
+      this.prevDispX = this.dispX;
+      this.prevWideDispX = this.wideDispX;
+      this.prevDispY = this.dispY;
+      this.prevAxisX = this.axisX;
+      this.prevAxisY = this.axisY;
+      this.prevAxisZ = this.axisZ;
+      this.hasPrevSphere = false;
     };
 
 
   Part04Sphere.prototype.stepVbl = function () {
+      var oldDispX = this.dispX;
+      var oldWideDispX = this.wideDispX;
+      var oldDispY = this.dispY;
+      var oldAxisX = this.axisX;
+      var oldAxisY = this.axisY;
+      var oldAxisZ = this.axisZ;
+
       // 1. Background 50-VBL fade-in (`0246..0318`)
       if (this.fadeVbl <= 50) {
         this._updateBgFade();
@@ -3493,6 +3613,23 @@
       this.axisX = this.axisRing[rdIdx][0];
       this.axisY = this.axisRing[rdIdx][1];
       this.axisZ = this.axisRing[rdIdx][2];
+
+      if (!this.hasPrevSphere) {
+        this.prevDispX = this.dispX;
+        this.prevWideDispX = this.wideDispX;
+        this.prevDispY = this.dispY;
+        this.prevAxisX = this.axisX;
+        this.prevAxisY = this.axisY;
+        this.prevAxisZ = this.axisZ;
+        this.hasPrevSphere = true;
+      } else {
+        this.prevDispX = oldDispX;
+        this.prevWideDispX = oldWideDispX;
+        this.prevDispY = oldDispY;
+        this.prevAxisX = oldAxisX;
+        this.prevAxisY = oldAxisY;
+        this.prevAxisZ = oldAxisZ;
+      }
 
       // 3. Exact `0x072e..0x073e` x_raw shift register (`$06e6 -> $06ea -> $06ec`)
       this.xD2 = this.xD1;
@@ -3578,7 +3715,13 @@
     };
 
 
-  Part04Sphere.prototype.render = function (outFb, width, height) {
+  Part04Sphere.prototype.render = function (outFb, width, height, alpha = 0) {
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevSphere) ? alpha : 0;
+      var curDispY = a > 0 ? Math.round(this.prevDispY + (this.dispY - this.prevDispY) * a) : this.dispY;
+      var curAxisX = a > 0 ? Math.round(this.prevAxisX + (this.axisX - this.prevAxisX) * a) : this.axisX;
+      var curAxisY = a > 0 ? Math.round(this.prevAxisY + (this.axisY - this.prevAxisY) * a) : this.axisY;
+      var curAxisZ = a > 0 ? Math.round(this.prevAxisZ + (this.axisZ - this.prevAxisZ) * a) : this.axisZ;
+
       // Native arbitrary-aspect widescreen (`loW * 2 × 256` HIRES / `loW × 256` LoRes):
       // Full loW×256 nebula backdrop + golden hollow sphere bouncing off both edges!
       var wt = resolveWideTarget(width, height, this.wideLoW);
@@ -3596,11 +3739,13 @@
           wCanvas[i] = bgPal[wBg[i]];
         }
 
-        var leftX = this.wideDispX;
-        var topY = this.dispY - 100;
-        var ax = this.axisX;
-        var ay = this.axisY;
-        var az = this.axisZ;
+        var leftX = a > 0
+          ? Math.round(this.prevWideDispX + (this.wideDispX - this.prevWideDispX) * a)
+          : this.wideDispX;
+        var topY = curDispY - 100;
+        var ax = curAxisX;
+        var ay = curAxisY;
+        var az = curAxisZ;
         var dzLut = this.dzLut;
         var shadeArr = this.sphereShade;
         var frontPal = this.frontPal;
@@ -3654,11 +3799,11 @@
         canvas[i] = bgPal[bgPx[i]];
       }
 
-      var leftX = this.dispX - 0x02E3;
-      var topY = this.dispY - 100;
-      var ax = this.axisX;
-      var ay = this.axisY;
-      var az = this.axisZ;
+      var leftX = (a > 0 ? Math.round(this.prevDispX + (this.dispX - this.prevDispX) * a) : this.dispX) - 0x02E3;
+      var topY = curDispY - 100;
+      var ax = curAxisX;
+      var ay = curAxisY;
+      var az = curAxisZ;
       var dzLut = this.dzLut;
       var shadeArr = this.sphereShade;
       var frontPal = this.frontPal;
@@ -3867,6 +4012,14 @@
       this.objCx = 30;
       this.objCy = -128;
       this.useMesh2 = false;
+      this.hasPrevGouraud = false;
+      this.prevAng0 = 0;
+      this.prevAng1 = 0;
+      this.prevLightX = 0;
+      this.prevLightY = 0;
+      this.prevObjCx = 30;
+      this.prevObjCy = -128;
+      this.prevUseMesh2 = false;
       this.pulseTimer = 150;
       this.pulseIdx = PULSE_CURVE.length - 1;
       this.prng[0] = 0x1029;
@@ -3893,6 +4046,14 @@
 
 
   Part05Gouraud.prototype.stepVbl = function () {
+      var oldAng0 = this.ang0;
+      var oldAng1 = this.ang1;
+      var oldLightX = this.lightX;
+      var oldLightY = this.lightY;
+      var oldObjCx = this.objCx;
+      var oldObjCy = this.objCy;
+      var oldUseMesh2 = this.useMesh2;
+
       // 1. Exact split 50Hz VBL (+12/+6) + main-loop (+9/+15) rotation cadence
       this.ang0 = (this.ang0 + 12) & 0xFFFF;
       this.ang1 = (this.ang1 + 6) & 0xFFFF;
@@ -3916,6 +4077,25 @@
       var pSeg = POS_SPLINE[pSegIdx];
       this.objCx = (evalHermite1D(pSeg[0][0], pSeg[1][0], pSeg[2][0], pSeg[3][0], pStep) - 130) + 160;
       this.objCy = (evalHermite1D(pSeg[0][1], pSeg[1][1], pSeg[2][1], pSeg[3][1], pStep) - 256) + 128;
+
+      if (!this.hasPrevGouraud || this.useMesh2 !== oldUseMesh2) {
+        this.prevAng0 = this.ang0;
+        this.prevAng1 = this.ang1;
+        this.prevLightX = this.lightX;
+        this.prevLightY = this.lightY;
+        this.prevObjCx = this.objCx;
+        this.prevObjCy = this.objCy;
+        this.prevUseMesh2 = this.useMesh2;
+        this.hasPrevGouraud = true;
+      } else {
+        this.prevAng0 = oldAng0;
+        this.prevAng1 = oldAng1;
+        this.prevLightX = oldLightX;
+        this.prevLightY = oldLightY;
+        this.prevObjCx = oldObjCx;
+        this.prevObjCy = oldObjCy;
+        this.prevUseMesh2 = oldUseMesh2;
+      }
 
       // 4. Periodic negative-luminance pulse strobe (`5f3c..5f5c` + `5cb0`)
       if (this.pulseTimer > 0) {
@@ -3951,7 +4131,8 @@
     };
 
 
-  Part05Gouraud.prototype.render = function (outFb, width, height) {
+  Part05Gouraud.prototype.render = function (outFb, width, height, alpha = 0) {
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevGouraud) ? alpha : 0;
       var pal = this.livePal;
       var curT = PULSE_CURVE[this.pulseIdx];
       var wt = resolveWideTarget(width, height, this.wideLoW);
@@ -4000,12 +4181,20 @@
       var nVerts = this.useMesh2 ? 233 : 120;
       var nFaces = this.useMesh2 ? 463 : 240;
 
-      var a0Idx = (this.ang0 & 0xFFE) >>> 1;
-      var a1Idx = (this.ang1 & 0xFFE) >>> 1;
+      var iAng0 = a > 0
+        ? (this.prevAng0 + Math.round((((this.ang0 - this.prevAng0) << 16) >> 16) * a)) & 0xFFFF
+        : this.ang0;
+      var iAng1 = a > 0
+        ? (this.prevAng1 + Math.round((((this.ang1 - this.prevAng1) << 16) >> 16) * a)) & 0xFFFF
+        : this.ang1;
+      var a0Idx = (iAng0 & 0xFFE) >>> 1;
+      var a1Idx = (iAng1 & 0xFFE) >>> 1;
       var s0 = sinQ8(a0Idx), c0 = cosQ8(a0Idx);
       var s1 = sinQ8(a1Idx), c1 = cosQ8(a1Idx);
-      var lx = this.lightX, ly = this.lightY;
-      var cx = this.objCx + cxOff, cy = this.objCy;
+      var lx = a > 0 ? Math.round(this.prevLightX + (this.lightX - this.prevLightX) * a) : this.lightX;
+      var ly = a > 0 ? Math.round(this.prevLightY + (this.lightY - this.prevLightY) * a) : this.lightY;
+      var cx = (a > 0 ? Math.round(this.prevObjCx + (this.objCx - this.prevObjCx) * a) : this.objCx) + cxOff;
+      var cy = a > 0 ? Math.round(this.prevObjCy + (this.objCy - this.prevObjCy) * a) : this.objCy;
 
       var pSx = this.projSx, pSy = this.projSy, pZ = this.projZ, pSh = this.projShade;
 
@@ -4285,15 +4474,23 @@
     [-25, 25], [-25, 25], [-25, 25], [-25, 25], [-25, 25], [-25, 25], [-25, 25], [-25, 25],
   ];
 
+  var rayQx = 0;
+  var rayQy = 0;
+
+  var BG_SLOT_LUT = new Uint8Array(256);
+  for (var i = 0; i < 256; i++) {
+    BG_SLOT_LUT[i] = (i >= 1 && i <= 3) ? (i - 1) : 1;
+  }
+
   function castRayToBorder(px, py) {
     var ox = 160, oy = 128;
     var dx = px - ox, dy = py - oy;
     var qx, qy;
 
     if (dy === 0) {
-      qy = oy;
-      qx = dx < 0 ? 0 : (dx > 0 ? 0x14F : ox);
-      return [qx, qy];
+      rayQx = dx < 0 ? 0 : (dx > 0 ? 0x14F : ox);
+      rayQy = oy;
+      return;
     } else if (dy < 0) {
       qx = ox + divTrunc(dx * oy, -dy);
       qy = 0;
@@ -4309,7 +4506,8 @@
       qy = oy + divTrunc((qy - oy) * (0x14F - ox), qx - ox);
       qx = 0x14F;
     }
-    return [clamp(qx, 0, 0x14F), clamp(qy, 0, 255)];
+    rayQx = clamp(qx, 0, 0x14F);
+    rayQy = clamp(qy, 0, 255);
   }
 
   function castRayToWideBorder(px, py, padLo, wideMaxX) {
@@ -4318,9 +4516,9 @@
     var qx, qy;
 
     if (dy === 0) {
-      qy = oy;
-      qx = dx < 0 ? 0 : (dx > 0 ? wideMaxX : ox);
-      return [qx, qy];
+      rayQx = dx < 0 ? 0 : (dx > 0 ? wideMaxX : ox);
+      rayQy = oy;
+      return;
     } else if (dy < 0) {
       qx = ox + divTrunc(dx * oy, -dy);
       qy = 0;
@@ -4336,7 +4534,8 @@
       qy = oy + divTrunc((qy - oy) * (wideMaxX - ox), qx - ox);
       qx = wideMaxX;
     }
-    return [clamp(qx, 0, wideMaxX), clamp(qy, 0, 255)];
+    rayQx = clamp(qx, 0, wideMaxX);
+    rayQy = clamp(qy, 0, 255);
   }
 
 
@@ -4383,6 +4582,14 @@
       for (var bi = 0; bi < 18; bi++) {
         this.beams.push({ life: 0, plane: 0, segIdx: 0, phase: 0, age: 0 });
       }
+      this.snapCount = 0;
+      this.snapPlane = new Uint8Array(18);
+      this.snapPLoX = new Int16Array(18);
+      this.snapPLoY = new Int16Array(18);
+      this.snapPHiX = new Int16Array(18);
+      this.snapPHiY = new Int16Array(18);
+      this.maskDirty43 = false;
+      this.maskDirtyWide = false;
 
       this.reset();
     }
@@ -4398,6 +4605,9 @@
         var b = this.beams[i];
         b.life = 0; b.plane = 0; b.segIdx = 0; b.phase = 0; b.age = 0;
       }
+      this.snapCount = 0;
+      this.maskDirty43 = false;
+      this.maskDirtyWide = false;
       this.edgeBits.fill(0);
       this.beamMask.fill(0);
       if (this.wideEdgeBits) this.wideEdgeBits.fill(0);
@@ -4505,6 +4715,12 @@
   Part06Crack.prototype._stepBeams = function () {
       var leftOff = -(this.progress >> 3) + 15;
       var rightOff = (this.progress >> 3) + 17;
+      var sc = 0;
+      var snapPlane = this.snapPlane;
+      var snapPLoX = this.snapPLoX;
+      var snapPLoY = this.snapPLoY;
+      var snapPHiX = this.snapPHiX;
+      var snapPHiY = this.snapPHiY;
 
       for (var idx = 0; idx < 18; idx++) {
         var bm = this.beams[idx];
@@ -4535,43 +4751,49 @@
         if (tHi !== tLo) {
           var segDx = p1[0] - p0[0];
           var segDy = p1[1] - p0[1];
-          var pHiX = p0[0] + ((segDx * tHi) >> 7) + xOff;
-          var pHiY = p0[1] + ((segDy * tHi) >> 7);
-          var pLoX = p0[0] + ((segDx * tLo) >> 7) + xOff;
-          var pLoY = p0[1] + ((segDy * tLo) >> 7);
-
-          var qHi = castRayToBorder(pHiX, pHiY);
-          var qLo = castRayToBorder(pLoX, pLoY);
-
-          var pl = bm.plane;
-          this._plotXorEdge(pl, pLoX, pLoY, pHiX, pHiY);
-          this._plotXorEdge(pl, pHiX, pHiY, qHi[0], qHi[1]);
-          this._plotXorEdge(pl, qLo[0], qLo[1], pLoX, pLoY);
-          if (qLo[0] === 0x14F || qHi[0] === 0x14F) {
-            this._plotRightBorderEdge(pl, qLo[1], qHi[1]);
-          }
-
-          var activeWideLoW = this.wideLoW > SRC_W ? this.wideLoW : (this.wideEnabled ? 424 : 0);
-          if (activeWideLoW > SRC_W) {
-            this._ensureWideBufs(activeWideLoW);
-            var padLo = (activeWideLoW - SRC_W) >>> 1;
-            var wideBufW = activeWideLoW + BUF_X_OFF;
-            var wideMaxX = wideBufW - 1;
-            var wpHiX = pHiX + padLo;
-            var wpLoX = pLoX + padLo;
-            var wqHi = castRayToWideBorder(wpHiX, pHiY, padLo, wideMaxX);
-            var wqLo = castRayToWideBorder(wpLoX, pLoY, padLo, wideMaxX);
-            this._plotWideXorEdge(pl, wideBufW, wpLoX, pLoY, wpHiX, pHiY);
-            this._plotWideXorEdge(pl, wideBufW, wpHiX, pHiY, wqHi[0], wqHi[1]);
-            this._plotWideXorEdge(pl, wideBufW, wqLo[0], wqLo[1], wpLoX, pLoY);
-            if (wqLo[0] === wideMaxX || wqHi[0] === wideMaxX) {
-              this._plotWideRightBorderEdge(pl, wideBufW, wqLo[1], wqHi[1]);
-            }
-          }
+          snapPlane[sc] = bm.plane;
+          snapPHiX[sc] = p0[0] + ((segDx * tHi) >> 7) + xOff;
+          snapPHiY[sc] = p0[1] + ((segDy * tHi) >> 7);
+          snapPLoX[sc] = p0[0] + ((segDx * tLo) >> 7) + xOff;
+          snapPLoY[sc] = p0[1] + ((segDy * tLo) >> 7);
+          sc++;
         }
 
         bm.phase += 2;
         bm.age++;
+      }
+
+      this.snapCount = sc;
+      this.maskDirty43 = true;
+      this.maskDirtyWide = true;
+    };
+
+
+  Part06Crack.prototype._ensureMask43 = function () {
+      if (!this.maskDirty43) return;
+      this.maskDirty43 = false;
+      var sc = this.snapCount;
+      var snapPlane = this.snapPlane;
+      var snapPLoX = this.snapPLoX;
+      var snapPLoY = this.snapPLoY;
+      var snapPHiX = this.snapPHiX;
+      var snapPHiY = this.snapPHiY;
+
+      for (var i = 0; i < sc; i++) {
+        var pl = snapPlane[i];
+        var pLoX = snapPLoX[i], pLoY = snapPLoY[i];
+        var pHiX = snapPHiX[i], pHiY = snapPHiY[i];
+        castRayToBorder(pHiX, pHiY);
+        var qHiX = rayQx, qHiY = rayQy;
+        castRayToBorder(pLoX, pLoY);
+        var qLoX = rayQx, qLoY = rayQy;
+
+        this._plotXorEdge(pl, pLoX, pLoY, pHiX, pHiY);
+        this._plotXorEdge(pl, pHiX, pHiY, qHiX, qHiY);
+        this._plotXorEdge(pl, qLoX, qLoY, pLoX, pLoY);
+        if (qLoX === 0x14F || qHiX === 0x14F) {
+          this._plotRightBorderEdge(pl, qLoY, qHiY);
+        }
       }
 
       // Single-pass 3-plane Blitter descending exclusive XOR fill (`BLTCON1 = $0012`),
@@ -4594,27 +4816,55 @@
           if (eBuf[eBase + x] !== 0) eBuf[eBase + x] = 0;
         }
       }
+    };
 
-      if ((this.wideLoW > SRC_W || this.wideEnabled) && this.wideEdgeBits) {
-        var loW = this.wideBufLoW;
-        var wideBufW = loW + BUF_X_OFF;
-        var wMask = this.wideBeamMask;
-        var wBuf = this.wideEdgeBits;
-        for (var y = 0; y < SRC_H; y++) {
-          var eBase = y * wideBufW;
-          var mBase = y * loW;
-          var fill = 0;
-          for (var x = wideBufW - 1; x >= BUF_X_OFF; x--) {
-            var e = wBuf[eBase + x];
-            wMask[mBase + (x - BUF_X_OFF)] = fill;
-            if (e !== 0) {
-              fill ^= e;
-              wBuf[eBase + x] = 0;
-            }
+
+  Part06Crack.prototype._ensureMaskWide = function (loW, padLo) {
+      this._ensureWideBufs(loW);
+      if (!this.maskDirtyWide) return;
+      this.maskDirtyWide = false;
+      var wideBufW = loW + BUF_X_OFF;
+      var wideMaxX = wideBufW - 1;
+      var sc = this.snapCount;
+      var snapPlane = this.snapPlane;
+      var snapPLoX = this.snapPLoX;
+      var snapPLoY = this.snapPLoY;
+      var snapPHiX = this.snapPHiX;
+      var snapPHiY = this.snapPHiY;
+
+      for (var i = 0; i < sc; i++) {
+        var pl = snapPlane[i];
+        var wpLoX = snapPLoX[i] + padLo, pLoY = snapPLoY[i];
+        var wpHiX = snapPHiX[i] + padLo, pHiY = snapPHiY[i];
+        castRayToWideBorder(wpHiX, pHiY, padLo, wideMaxX);
+        var wqHiX = rayQx, wqHiY = rayQy;
+        castRayToWideBorder(wpLoX, pLoY, padLo, wideMaxX);
+        var wqLoX = rayQx, wqLoY = rayQy;
+
+        this._plotWideXorEdge(pl, wideBufW, wpLoX, pLoY, wpHiX, pHiY);
+        this._plotWideXorEdge(pl, wideBufW, wpHiX, pHiY, wqHiX, wqHiY);
+        this._plotWideXorEdge(pl, wideBufW, wqLoX, wqLoY, wpLoX, pLoY);
+        if (wqLoX === wideMaxX || wqHiX === wideMaxX) {
+          this._plotWideRightBorderEdge(pl, wideBufW, wqLoY, wqHiY);
+        }
+      }
+
+      var wMask = this.wideBeamMask;
+      var wBuf = this.wideEdgeBits;
+      for (var y = 0; y < SRC_H; y++) {
+        var eBase = y * wideBufW;
+        var mBase = y * loW;
+        var fill = 0;
+        for (var x = wideBufW - 1; x >= BUF_X_OFF; x--) {
+          var e = wBuf[eBase + x];
+          wMask[mBase + (x - BUF_X_OFF)] = fill;
+          if (e !== 0) {
+            fill ^= e;
+            wBuf[eBase + x] = 0;
           }
-          for (var x = BUF_X_OFF - 1; x >= 0; x--) {
-            if (wBuf[eBase + x] !== 0) wBuf[eBase + x] = 0;
-          }
+        }
+        for (var x = BUF_X_OFF - 1; x >= 0; x--) {
+          if (wBuf[eBase + x] !== 0) wBuf[eBase + x] = 0;
         }
       }
     };
@@ -4654,9 +4904,8 @@
   Part06Crack.prototype.render = function (outFb, width, height) {
       var sep = this.progress >> 3;
       var crackX = this.crackX;
-      var bgPx = this.bgPixels;
-      var beamMask = this.beamMask;
       var pal = this.livePal;
+      var slotLut = BG_SLOT_LUT;
 
       // Native arbitrary-aspect widescreen (`loW * 2 × 256` HIRES / `loW × 256` LoRes):
       // Rips the entire loW×256 AI-outpainted nebula apart down the central jagged fissure
@@ -4667,49 +4916,96 @@
         var padLo = wt.padLo;
         this.wideEnabled = true;
         this.wideLoW = loW;
-        this._ensureWideBufs(loW);
+        this._ensureMaskWide(loW, padLo);
         var wBg = this.wideBgPixels;
         var wMask = this.wideBeamMask;
-        var hires = wt.hires;
 
-        for (var y = 0; y < SRC_H; y++) {
-          var wcx = crackX[y] + padLo;
-          var leftEdge = wcx - sep;
-          var rightEdge = wcx + sep;
-          var wRowBase = y * loW;
-          var dstBase = y * width;
-          var leftEnd = leftEdge < 0 ? 0 : (leftEdge > loW ? loW : leftEdge);
-          var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > loW ? loW : rightEdge + 1);
+        if (!wt.hires) {
+          for (var y = 0; y < SRC_H; y++) {
+            var wcx = crackX[y] + padLo;
+            var leftEdge = wcx - sep;
+            var rightEdge = wcx + sep;
+            var wRowBase = y * loW;
+            var leftEnd = leftEdge < 0 ? 0 : (leftEdge > loW ? loW : leftEdge);
+            var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > loW ? loW : rightEdge + 1);
+            var leftSolidEnd = sep > 0 ? Math.min(leftEnd, loW - sep) : leftEnd;
 
-          for (var wx = 0; wx < leftEnd; wx++) {
-            var bm = wMask ? wMask[wRowBase + wx] : 0;
-            var sx = wx + sep;
-            var bg = sx < loW ? wBg[wRowBase + sx] : 2;
-            var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
-            var c = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
-            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
-            else outFb[dstBase + wx] = c;
+            var wx = 0;
+            for (; wx < leftSolidEnd; wx++) {
+              var bm = wMask[wRowBase + wx];
+              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[wRowBase + wx + sep]]];
+            }
+            for (; wx < leftEnd; wx++) {
+              var bm = wMask[wRowBase + wx];
+              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
+            }
+            for (; wx < midEnd; wx++) {
+              var bm = wMask[wRowBase + wx];
+              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + 6 + (bm & 1)];
+            }
+            var rightBgStart = Math.max(midEnd, sep);
+            for (; wx < rightBgStart && wx < loW; wx++) {
+              var bm = wMask[wRowBase + wx];
+              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
+            }
+            for (; wx < loW; wx++) {
+              var bm = wMask[wRowBase + wx];
+              outFb[wRowBase + wx] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[wRowBase + wx - sep]]];
+            }
           }
-          for (var wx = leftEnd; wx < midEnd; wx++) {
-            var bm = wMask ? wMask[wRowBase + wx] : 0;
-            var c = pal[((bm >>> 1) << 3) + 6 + (bm & 1)];
-            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
-            else outFb[dstBase + wx] = c;
-          }
-          for (var wx = midEnd; wx < loW; wx++) {
-            var bm = wMask ? wMask[wRowBase + wx] : 0;
-            var sx = wx - sep;
-            var bg = sx >= 0 ? wBg[wRowBase + sx] : 2;
-            var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
-            var c = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
-            if (hires) { var o = dstBase + (wx << 1); outFb[o] = c; outFb[o + 1] = c; }
-            else outFb[dstBase + wx] = c;
+        } else {
+          for (var y = 0; y < SRC_H; y++) {
+            var wcx = crackX[y] + padLo;
+            var leftEdge = wcx - sep;
+            var rightEdge = wcx + sep;
+            var wRowBase = y * loW;
+            var dstBase = y * width;
+            var leftEnd = leftEdge < 0 ? 0 : (leftEdge > loW ? loW : leftEdge);
+            var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > loW ? loW : rightEdge + 1);
+            var leftSolidEnd = sep > 0 ? Math.min(leftEnd, loW - sep) : leftEnd;
+
+            var wx = 0;
+            for (; wx < leftSolidEnd; wx++) {
+              var bm = wMask[wRowBase + wx];
+              var c = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[wRowBase + wx + sep]]];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+            for (; wx < leftEnd; wx++) {
+              var bm = wMask[wRowBase + wx];
+              var c = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+            for (; wx < midEnd; wx++) {
+              var bm = wMask[wRowBase + wx];
+              var c = pal[((bm & 6) << 2) + 6 + (bm & 1)];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+            var rightBgStart = Math.max(midEnd, sep);
+            for (; wx < rightBgStart && wx < loW; wx++) {
+              var bm = wMask[wRowBase + wx];
+              var c = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+            for (; wx < loW; wx++) {
+              var bm = wMask[wRowBase + wx];
+              var c = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[wBg[wRowBase + wx - sep]]];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
           }
         }
         return;
       }
 
-      var canvas = this.canvas;
+      this._ensureMask43();
+      var bgPx = this.bgPixels;
+      var beamMask = this.beamMask;
+      var direct320 = width === SRC_W && height === SRC_H;
+      var dst = direct320 ? outFb : this.canvas;
 
       for (var y = 0; y < SRC_H; y++) {
         var cx = crackX[y];
@@ -4718,35 +5014,40 @@
         var rowBase = y * SRC_W;
         var leftEnd = leftEdge < 0 ? 0 : (leftEdge > SRC_W ? SRC_W : leftEdge);
         var midEnd = rightEdge + 1 < leftEnd ? leftEnd : (rightEdge + 1 > SRC_W ? SRC_W : rightEdge + 1);
+        var leftSolidEnd = sep > 0 ? Math.min(leftEnd, SRC_W - sep) : leftEnd;
 
-        for (var x = 0; x < leftEnd; x++) {
+        var x = 0;
+        for (; x < leftSolidEnd; x++) {
           var bm = beamMask[rowBase + x];
-          var sx = x + sep;
-          var bg = sx < SRC_W ? bgPx[rowBase + sx] : 2;
-          var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
-          canvas[rowBase + x] = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
+          dst[rowBase + x] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[bgPx[rowBase + x + sep]]];
         }
-        for (var x = leftEnd; x < midEnd; x++) {
+        for (; x < leftEnd; x++) {
           var bm = beamMask[rowBase + x];
-          canvas[rowBase + x] = pal[((bm >>> 1) << 3) + 6 + (bm & 1)];
+          dst[rowBase + x] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
         }
-        for (var x = midEnd; x < SRC_W; x++) {
+        for (; x < midEnd; x++) {
           var bm = beamMask[rowBase + x];
-          var sx = x - sep;
-          var bg = sx >= 0 ? bgPx[rowBase + sx] : 2;
-          var slot = (bg >= 1 && bg <= 3) ? bg - 1 : 1;
-          canvas[rowBase + x] = pal[((bm >>> 1) << 3) + (bm & 1) * 3 + slot];
+          dst[rowBase + x] = pal[((bm & 6) << 2) + 6 + (bm & 1)];
+        }
+        var rightBgStart = Math.max(midEnd, sep);
+        for (; x < rightBgStart && x < SRC_W; x++) {
+          var bm = beamMask[rowBase + x];
+          dst[rowBase + x] = pal[((bm & 6) << 2) + (bm & 1) * 3 + 1];
+        }
+        for (; x < SRC_W; x++) {
+          var bm = beamMask[rowBase + x];
+          dst[rowBase + x] = pal[((bm & 6) << 2) + (bm & 1) * 3 + slotLut[bgPx[rowBase + x - sep]]];
         }
       }
 
-      if (width === SRC_W && height === SRC_H) {
-        outFb.set(canvas);
+      if (direct320) {
+        return;
       } else if (width === 640 && height === SRC_H) {
         for (var y = 0; y < SRC_H; y++) {
           var srcBase = y * SRC_W;
           var dstBase = y * 640;
           for (var sx = 0; sx < SRC_W; sx++) {
-            var c = canvas[srcBase + sx];
+            var c = dst[srcBase + sx];
             outFb[dstBase + sx * 2] = c;
             outFb[dstBase + sx * 2 + 1] = c;
           }
@@ -4759,7 +5060,7 @@
           var dstBase = dy * width;
           var sxFp = 0;
           for (var dx = 0; dx < width; dx++) {
-            outFb[dstBase + dx] = canvas[srcBase + (sxFp >>> 16)];
+            outFb[dstBase + dx] = dst[srcBase + (sxFp >>> 16)];
             sxFp = (sxFp + stepX) >>> 0;
           }
         }
@@ -4885,6 +5186,15 @@
       var wPad = this.wideLoW > SRC_W ? ((this.wideLoW - SRC_W) >>> 1) : 52;
       this.wideSphCx = INIT_CX + wPad;
       this.drawWideCx = INIT_CX + wPad;
+      this.prevAngX = 0;
+      this.prevAngY = 0;
+      this.prevAngZ = 0;
+      this.prevDrawCx = INIT_CX;
+      this.prevDrawWideCx = this.drawWideCx;
+      this.prevDrawCy = INIT_CY;
+      this.prevDrawScale = INIT_SCALE;
+      this.hasPrevBeams = false;
+      this.rotInterpDirty = false;
       this.beamDelta.fill(0);
       this.portalMask.fill(0);
       this.canvas.fill(packAbgr(255, 255, 255));
@@ -4894,6 +5204,14 @@
 
 
   Part07Beams.prototype.stepVbl = function () {
+      var oldDrawCx = this.drawCx;
+      var oldDrawWideCx = this.drawWideCx;
+      var oldDrawCy = this.drawCy;
+      var oldDrawScale = this.drawScale;
+      var oldAngX = this.angX;
+      var oldAngY = this.angY;
+      var oldAngZ = this.angZ;
+
       this.drawCx = this.sphCx;
       this.drawWideCx = this.wideSphCx;
       this.drawCy = this.sphCy;
@@ -4906,6 +5224,26 @@
       this.angZ = (this.angZ + vel[2]) & 0xFFFF;
       this.phaseTick = (this.phaseTick + 1) % (0xE1 * 4);
 
+      if (!this.hasPrevBeams) {
+        this.prevDrawCx = this.drawCx;
+        this.prevDrawWideCx = this.drawWideCx;
+        this.prevDrawCy = this.drawCy;
+        this.prevDrawScale = this.drawScale;
+        this.prevAngX = this.angX;
+        this.prevAngY = this.angY;
+        this.prevAngZ = this.angZ;
+        this.hasPrevBeams = true;
+      } else {
+        this.prevDrawCx = oldDrawCx;
+        this.prevDrawWideCx = oldDrawWideCx;
+        this.prevDrawCy = oldDrawCy;
+        this.prevDrawScale = oldDrawScale;
+        this.prevAngX = oldAngX;
+        this.prevAngY = oldAngY;
+        this.prevAngZ = oldAngZ;
+      }
+
+      this.rotInterpDirty = false;
       this._updateRotation();
       this._updatePalette();
 
@@ -4932,10 +5270,10 @@
     };
 
 
-  Part07Beams.prototype._updateRotation = function () {
-      var a = (this.angX & 0xFFE) >>> 1;
-      var b = (this.angY & 0xFFE) >>> 1;
-      var c = (this.angZ & 0xFFE) >>> 1;
+  Part07Beams.prototype._updateRotation = function (angX = this.angX, angY = this.angY, angZ = this.angZ) {
+      var a = (angX & 0xFFE) >>> 1;
+      var b = (angY & 0xFFE) >>> 1;
+      var c = (angZ & 0xFFE) >>> 1;
 
       var a3 = a - b, a4 = a + c, a5 = a - c;
       var d0 = a + b, d1 = b - c, d2 = b + c;
@@ -4999,11 +5337,40 @@
     };
 
 
-  Part07Beams.prototype.render = function (outFb, width, height) {
+  Part07Beams.prototype.render = function (outFb, width, height, alpha = 0) {
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevBeams) ? alpha : 0;
+      var origDrawCx = this.drawCx;
+      var origDrawWideCx = this.drawWideCx;
+      var origDrawCy = this.drawCy;
+      var origDrawScale = this.drawScale;
+
+      if (a > 0) {
+        var dax = ((this.angX - this.prevAngX) << 16) >> 16;
+        var day = ((this.angY - this.prevAngY) << 16) >> 16;
+        var daz = ((this.angZ - this.prevAngZ) << 16) >> 16;
+        this._updateRotation(
+          (this.prevAngX + Math.round(dax * a)) & 0xFFFF,
+          (this.prevAngY + Math.round(day * a)) & 0xFFFF,
+          (this.prevAngZ + Math.round(daz * a)) & 0xFFFF
+        );
+        this.drawCx = Math.round(this.prevDrawCx + (this.drawCx - this.prevDrawCx) * a);
+        this.drawWideCx = Math.round(this.prevDrawWideCx + (this.drawWideCx - this.prevDrawWideCx) * a);
+        this.drawCy = Math.round(this.prevDrawCy + (this.drawCy - this.prevDrawCy) * a);
+        this.drawScale = Math.round(this.prevDrawScale + (this.drawScale - this.prevDrawScale) * a);
+        this.rotInterpDirty = true;
+      } else if (this.rotInterpDirty) {
+        this.rotInterpDirty = false;
+        this._updateRotation();
+      }
+
       // Native arbitrary-aspect widescreen (`loW * 2 × 256` HIRES / `loW × 256` LoRes):
       var wt = resolveWideTarget(width, height, this.wideLoW);
       if (wt) {
         this._renderWide(outFb, width, wt.loW, wt.hires);
+        if (a > 0) {
+          this.drawCx = origDrawCx; this.drawWideCx = origDrawWideCx;
+          this.drawCy = origDrawCy; this.drawScale = origDrawScale;
+        }
         return;
       }
 
@@ -5190,13 +5557,23 @@
         beamDelta[dRow + SRC_W] = 0;
       }
 
-      if (direct320) return;
+      if (direct320) {
+        if (a > 0) {
+          this.drawCx = origDrawCx; this.drawWideCx = origDrawWideCx;
+          this.drawCy = origDrawCy; this.drawScale = origDrawScale;
+        }
+        return;
+      }
       var canvas = this.canvas;
       if (width === 640 && height === SRC_H) {
         for (var i = 0, d = 0; i < SRC_W * SRC_H; i++, d += 2) {
           var px = canvas[i];
           outFb[d] = px;
           outFb[d + 1] = px;
+        }
+        if (a > 0) {
+          this.drawCx = origDrawCx; this.drawWideCx = origDrawWideCx;
+          this.drawCy = origDrawCy; this.drawScale = origDrawScale;
         }
         return;
       }
@@ -5211,6 +5588,10 @@
           outFb[dstBase + dx] = canvas[srcBase + (sxFp >>> 16)];
           sxFp = (sxFp + stepX) >>> 0;
         }
+      }
+      if (a > 0) {
+        this.drawCx = origDrawCx; this.drawWideCx = origDrawWideCx;
+        this.drawCy = origDrawCy; this.drawScale = origDrawScale;
       }
     };
 
@@ -5424,33 +5805,111 @@
       var wBgShifted = this.wideBgShifted;
       var pal64 = this.livePal64;
 
-      for (var y = 0; y < SRC_H; y++) {
-        var dy = y - cyB;
-        var rem = sphR2 - dy * dy;
-        var rowBase = y * loW;
-        var dRow = y * dStride;
-        var dstBase = y * width;
-        var bc = 0;
+      if (!hires) {
+        for (var y = 0; y < SRC_H; y++) {
+          var dy = y - cyB;
+          var rem = sphR2 - dy * dy;
+          var rowBase = y * loW;
+          var dRow = y * dStride;
+          var bc = 0;
 
-        var half = rem >= 0 ? Math.floor(Math.sqrt(rem)) : -1;
-        var sx0 = rem >= 0 ? (cxB - half > 0 ? cxB - half : 0) : loW;
-        var sx1 = rem >= 0 ? (cxB + half < loW - 1 ? cxB + half : loW - 1) : -1;
-        for (var wx = 0; wx < loW; wx++) {
-          var d = wDelta[dRow + wx];
-          if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
-          var idx = rowBase + wx;
-          var p = portalMask[idx];
-          if (p !== 0) portalMask[idx] = 0;
-          var sphBit = (wx >= sx0 && wx <= sx1) ? 8 : 0;
-          var c = pal64[wBgShifted[idx] | sphBit | ((bc < 3 ? bc : 3) << 1) | p];
-          if (hires) {
-            var o = dstBase + (wx << 1);
-            outFb[o] = c; outFb[o + 1] = c;
+          if (rem < 0) {
+            for (var wx = 0; wx < loW; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              outFb[idx] = pal64[wBgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
+            }
           } else {
-            outFb[dstBase + wx] = c;
+            var half = Math.floor(Math.sqrt(rem));
+            var sx0 = cxB - half > 0 ? cxB - half : 0;
+            var sx1 = cxB + half < loW - 1 ? cxB + half : loW - 1;
+            for (var wx = 0; wx < sx0; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              outFb[idx] = pal64[wBgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
+            }
+            for (var wx = sx0; wx <= sx1; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              outFb[idx] = pal64[wBgShifted[idx] | 8 | ((bc < 3 ? bc : 3) << 1) | p];
+            }
+            for (var wx = sx1 + 1; wx < loW; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              outFb[idx] = pal64[wBgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
+            }
           }
+          wDelta[dRow + loW] = 0;
         }
-        wDelta[dRow + loW] = 0;
+      } else {
+        for (var y = 0; y < SRC_H; y++) {
+          var dy = y - cyB;
+          var rem = sphR2 - dy * dy;
+          var rowBase = y * loW;
+          var dRow = y * dStride;
+          var dstBase = y * width;
+          var bc = 0;
+
+          if (rem < 0) {
+            for (var wx = 0; wx < loW; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              var c = pal64[wBgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+          } else {
+            var half = Math.floor(Math.sqrt(rem));
+            var sx0 = cxB - half > 0 ? cxB - half : 0;
+            var sx1 = cxB + half < loW - 1 ? cxB + half : loW - 1;
+            for (var wx = 0; wx < sx0; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              var c = pal64[wBgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+            for (var wx = sx0; wx <= sx1; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              var c = pal64[wBgShifted[idx] | 8 | ((bc < 3 ? bc : 3) << 1) | p];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+            for (var wx = sx1 + 1; wx < loW; wx++) {
+              var d = wDelta[dRow + wx];
+              if (d !== 0) { bc += d; wDelta[dRow + wx] = 0; }
+              var idx = rowBase + wx;
+              var p = portalMask[idx];
+              if (p !== 0) portalMask[idx] = 0;
+              var c = pal64[wBgShifted[idx] | ((bc < 3 ? bc : 3) << 1) | p];
+              var o = dstBase + (wx << 1);
+              outFb[o] = c; outFb[o + 1] = c;
+            }
+          }
+          wDelta[dRow + loW] = 0;
+        }
       }
     };
     return { Part07Beams: Part07Beams };
@@ -5797,6 +6256,12 @@
       this.palIdx = 0;
       this.dropSwapped = false;
       this.clusterY0 = 49;
+      this.prevAngX = 0;
+      this.prevAngY = 0;
+      this.prevAngZ = 0;
+      this.prevClusterY0 = 49;
+      this.hasPrevVoid = false;
+      this.walkInterpActive = false;
       this.inPhaseB = false;
       this.pbRevealedLines = 0;
       this.pbHidden = false;
@@ -5934,6 +6399,11 @@
         return;
       }
 
+      var oldAngX = this.angX;
+      var oldAngY = this.angY;
+      var oldAngZ = this.angZ;
+      var oldClusterY0 = this.clusterY0;
+
       this.vbl++;
       this.angX = (this.angX + 0x13) & 0xFFFF;
       this.angY = (this.angY + 0x48) & 0xFFFF;
@@ -5948,6 +6418,19 @@
       var yStartHw = Math.min(0x12C, 0x5D + drop);
       this.clusterY0 = yStartHw - 0x2C;
 
+      if (!this.hasPrevVoid || this.vbl === 1 || this.clusterY0 < oldClusterY0) {
+        this.prevAngX = this.angX;
+        this.prevAngY = this.angY;
+        this.prevAngZ = this.angZ;
+        this.prevClusterY0 = this.clusterY0;
+        this.hasPrevVoid = true;
+      } else {
+        this.prevAngX = oldAngX;
+        this.prevAngY = oldAngY;
+        this.prevAngZ = oldAngZ;
+        this.prevClusterY0 = oldClusterY0;
+      }
+
       if (yStartHw === 0x12C && !this.dropSwapped) {
         this.activeDots = 0;
         this.palIdx = (this.palIdx + 1) & 3;
@@ -5960,14 +6443,20 @@
         this.activeDots = Math.min(MAX_ACTIVE_DOTS, this.activeDots + 100);
       }
 
+      this.walkInterpActive = false;
+      this._projectWalk(this.angX, this.angY, this.angZ);
+    };
+
+
+  Part08Void.prototype._projectWalk = function (angX, angY, angZ) {
       var density = this.density;
       density.fill(0);
 
       // Exact zero-multiply trig-identity 3D projection (`08_part @ 0x03fe..0x04ec`)
       var mask = SIN4K_LEN - 1;
-      var ax = (this.angX >>> 2) & mask;
-      var ay = (this.angY >>> 2) & mask;
-      var az = (this.angZ >>> 2) & mask;
+      var ax = (angX >>> 2) & mask;
+      var ay = (angY >>> 2) & mask;
+      var az = (angZ >>> 2) & mask;
 
       var a3 = (ax - ay) & mask;
       var a4 = (ax + az) & mask;
@@ -6092,10 +6581,26 @@
     };
 
 
-  Part08Void.prototype.render = function (outFb, width, height) {
+  Part08Void.prototype.render = function (outFb, width, height, alpha = 0) {
       if (this.inPhaseB) {
         this._renderPhaseB(outFb, width, height);
         return;
+      }
+
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevVoid) ? alpha : 0;
+      if (a > 0) {
+        var dax = ((this.angX - this.prevAngX) << 16) >> 16;
+        var day = ((this.angY - this.prevAngY) << 16) >> 16;
+        var daz = ((this.angZ - this.prevAngZ) << 16) >> 16;
+        this._projectWalk(
+          (this.prevAngX + Math.round(dax * a)) & 0xFFFF,
+          (this.prevAngY + Math.round(day * a)) & 0xFFFF,
+          (this.prevAngZ + Math.round(daz * a)) & 0xFFFF
+        );
+        this.walkInterpActive = true;
+      } else if (this.walkInterpActive) {
+        this.walkInterpActive = false;
+        this._projectWalk(this.angX, this.angY, this.angZ);
       }
 
       var fadeStep = this.vbl < 16 ? this.vbl : 16;
@@ -6103,9 +6608,14 @@
       var bgLive = this.bgLive;
       for (var i = 0; i < 4; i++) bgLive[i] = fadeFromWhiteAbgr(this.bgPal[i], fadeStep);
 
-      var slideRem = this.vbl < 350 ? 350 - this.vbl : 0;
-      var capXSlide = Math.min(344, (slideRem * slideRem) >>> 4);
-      var clY0 = this.clusterY0;
+      var vblF = a > 0 && this.vbl > 0 ? (this.vbl - 1 + a) : this.vbl;
+      var slideRem = vblF < 350 ? Math.max(0, 350 - vblF) : 0;
+      var capXSlide = a > 0
+        ? Math.min(344, Math.round((slideRem * slideRem) / 16))
+        : Math.min(344, (slideRem * slideRem) >>> 4);
+      var clY0 = a > 0
+        ? Math.round(this.prevClusterY0 + (this.clusterY0 - this.prevClusterY0) * a)
+        : this.clusterY0;
       var capRaw = this.capRaw;
       var density = this.density;
 
@@ -6602,6 +7112,8 @@
       this.displayOn = false;
       this.sprVisible = false;
       this.sprHx = -512;
+      this.prevSprVisible = false;
+      this.prevSprHx = -512;
     };
 
 
@@ -6811,6 +7323,8 @@
   Part09Warper.prototype.stepVbl = function (syncWord) {
       this.vRem--;
       if (syncWord >= 0x1400) this.displayOn = true;
+      this.prevSprVisible = this.sprVisible;
+      this.prevSprHx = this.sprHx;
       this._updateSprite();
 
       this.vbl++;
@@ -6847,7 +7361,15 @@
     };
 
 
-  Part09Warper.prototype.render = function (outFb, width, height) {
+  Part09Warper.prototype._interpSprHx = function (alpha) {
+      if (alpha > 0 && alpha < 1 && this.prevSprVisible && this.sprVisible) {
+        return Math.round(this.prevSprHx + (this.sprHx - this.prevSprHx) * alpha);
+      }
+      return this.sprHx;
+    };
+
+
+  Part09Warper.prototype.render = function (outFb, width, height, alpha = 0) {
       if (!this.displayOn) {
         outFb.fill(BLACK_ABGR, 0, width * height);
         return;
@@ -6911,7 +7433,7 @@
         // Stamp `"MOTION BLUR"` HIRES sprite cleanly in the bottom-left corner (`hx = sprHx - 52` -> rests at `32`!)
         if (this.sprVisible && !this.suppressSprite) {
           var spr = this.spriteData;
-          var sprHx = this.sprHx - 52;
+          var sprHx = this._interpSprHx(alpha) - 52;
           if (sprHx < hiresW && sprHx + SPR_W > 0) {
             for (var sy = SPR_Y0; sy < SPR_Y0 + SPR_H; sy++) {
               var sprRow = (sy - SPR_Y0) * SPR_W;
@@ -6983,7 +7505,7 @@
 
       if (this.sprVisible && !this.suppressSprite) {
         var spr = this.spriteData;
-        var sprHx = this.sprHx;
+        var sprHx = this._interpSprHx(alpha);
         if (sprHx < 640 && sprHx + SPR_W > 0) {
           var dyStart = ((SPR_Y0 * height) / 256) | 0;
           var dyEnd = Math.min(height, (((SPR_Y0 + SPR_H) * height + 255) / 256) | 0);
@@ -7009,9 +7531,10 @@
 
 
   /** Returns active HIRES 128×32 hardware sprite descriptor for GPU overlay compositing. */
-  Part09Warper.prototype.getHardwareSprite = function () {
+  Part09Warper.prototype.getHardwareSprite = function (alpha = 0) {
       if (!this.displayOn || !this.sprVisible) return null;
-      var hx = this.wideEnabled ? (this.sprHx - 52) : this.sprHx;
+      var baseHx = this._interpSprHx(alpha);
+      var hx = this.wideEnabled ? (baseHx - 52) : baseHx;
       var maxW = this.wideLoW > 320 ? (this.wideLoW << 1) : (this.wideEnabled ? 848 : 640);
       if (hx >= maxW || hx + SPR_W <= 0) return null;
       return {
@@ -7809,6 +8332,7 @@
       this.bgLive = new Uint32Array(4);
       this.bg11bCache = new Uint32Array(SRC_W * SRC_H);
       this.cachedColorT = -1;
+      this.cachedBg43ColorT = -1;
       this.wideLoW = 0;
       this.wideBufW = 0;
       this.wideBg11b = null;
@@ -7870,10 +8394,16 @@
       this.dispSv = 0;
       this.dispEfc = 0x52AC;
       this.cachedColorT = -1;
+      this.cachedBg43ColorT = -1;
       this.cachedWideColorT = -1;
       this.wideRoomSceneIdx = -1;
       this.lastSphereD5 = 0;
+      this.lastSphereCxOff = -32;
       this.lastSphereCyOff = -33;
+      this.prevSphereD5 = 0;
+      this.prevSphereCxOff = -32;
+      this.prevSphereCyOff = -33;
+      this.hasPrevSpherePos = false;
       this.lastColorT = 0;
       this.cachedDispRoll = -1;
       this.allScenesDone = false;
@@ -8710,7 +9240,7 @@
         }
         this.renderLampOverlay();
       } else {
-        this.renderTexturedSphere();
+        this._stepSphereVbl();
         this.sphereVbl++;
       }
     };
@@ -8851,50 +9381,18 @@
     };
 
 
-  Part11Morph.prototype.renderTexturedSphere = function () {
+  Part11Morph.prototype._stepSphereVbl = function () {
       var d5 = this.sphereVbl;
-      var colorT = d5 <= 0xE1 ? 0 : (d5 < 0x102 ? (d5 - 0xE1) * 4 : 128);
+      this.lastColorT = d5 <= 0xE1 ? 0 : (d5 < 0x102 ? (d5 - 0xE1) * 4 : 128);
 
-      var canvas = this.canvas;
-      var banks = this.banks;
-
-      // Rebuild 256-entry Phong banks & 320×256 nebula backdrop ONLY when `colorT` changes
-      // (static for VBL 0..225 and VBL 258..end — eliminates 82k lookups & 260 blends/frame!).
-      if (colorT !== this.cachedColorT) {
-        var bgLive = this.bgLive;
-        for (var i = 0; i < 4; i++) {
-          bgLive[i] = lerpAbgr(BLACK_ABGR, this.bg11bPal[i], colorT);
-        }
-        // `10d @ 0x1074`: `DIWSTRT = $2b81` (1 scanline above standard PAL `$2c` -> shift up by 1 row).
-        var bgCache = this.bg11bCache;
-        var bg11b = this.bg11b;
-        for (var sy = 0; sy < SRC_H; sy++) {
-          var srcY = sy + 1 < SRC_H ? sy + 1 : SRC_H - 1;
-          var dstBase = sy * SRC_W;
-          var srcBase = srcY * SRC_W;
-          for (var sx = 0; sx < SRC_W; sx++) {
-            bgCache[dstBase + sx] = bgLive[bg11b[srcBase + sx] & 3];
-          }
-        }
-        for (var bank = 0; bank < 8; bank++) {
-          var bright = bank === 0 ? 0 : (128 - (7 - bank) * 18);
-          var bOff = bank * 32;
-          for (var c = 0; c < 32; c++) {
-            var base = lerpAbgr(this.pal11bSilver[c], this.pal11bColor[c], colorT);
-            var r = (abgrR(base) * bright) >>> 7;
-            var g = (abgrG(base) * bright) >>> 7;
-            var b = (abgrB(base) * bright) >>> 7;
-            banks[bOff + c] = packAbgr(r, g, b);
-          }
-        }
-        this.cachedColorT = colorT;
-      }
-      canvas.set(this.bg11bCache);
+      var oldD5 = this.lastSphereD5;
+      var oldCxOff = this.lastSphereCxOff;
+      var oldCyOff = this.lastSphereCyOff;
 
       // Exact 10d @ 0x0150..0x01b8 snappy ping-pong X + parabolic gravity Y bounce physics
       var xm = (d5 % 176) - 88;
       var xRaw = Math.abs(xm);
-      var cxOff = xRaw * 2 - 32;
+      this.lastSphereCxOff = xRaw * 2 - 32;
 
       var per = this.sphereYPer;
       var halfPer = per >>> 1;
@@ -8918,6 +9416,18 @@
         this.sphereSpinIdx++;
       }
       if (cyOffRaw > 0x102) cyOffRaw = 0x102;
+      this.lastSphereD5 = d5;
+      this.lastSphereCyOff = cyOffRaw - 1;
+      if (!this.hasPrevSpherePos) {
+        this.prevSphereD5 = this.lastSphereD5;
+        this.prevSphereCxOff = this.lastSphereCxOff;
+        this.prevSphereCyOff = this.lastSphereCyOff;
+        this.hasPrevSpherePos = true;
+      } else {
+        this.prevSphereD5 = oldD5;
+        this.prevSphereCxOff = oldCxOff;
+        this.prevSphereCyOff = oldCyOff;
+      }
 
       // Exact `10d @ 0x009a..0x01d0` VBL IRQ updates
       var rollVbl = this.sphereRoll & 0x7F;
@@ -8940,108 +9450,149 @@
         this.dispRoll = this.pendRoll; this.dispSu = this.pendSu; this.dispSv = this.pendSv; this.dispEfc = this.pendEfc;
         this.pendRoll = rollVbl; this.pendSu = sUVbl; this.pendSv = sVVbl; this.pendEfc = efcVbl;
       }
+    };
 
+
+  Part11Morph.prototype._ensureSpherePalette = function (colorT, needBg43) {
+      var banks = this.banks;
+      if (colorT !== this.cachedColorT) {
+        var bgLive = this.bgLive;
+        for (var i = 0; i < 4; i++) {
+          bgLive[i] = lerpAbgr(BLACK_ABGR, this.bg11bPal[i], colorT);
+        }
+        for (var bank = 0; bank < 8; bank++) {
+          var bright = bank === 0 ? 0 : (128 - (7 - bank) * 18);
+          var bOff = bank * 32;
+          for (var c = 0; c < 32; c++) {
+            var base = lerpAbgr(this.pal11bSilver[c], this.pal11bColor[c], colorT);
+            var r = (abgrR(base) * bright) >>> 7;
+            var g = (abgrG(base) * bright) >>> 7;
+            var b = (abgrB(base) * bright) >>> 7;
+            banks[bOff + c] = packAbgr(r, g, b);
+          }
+        }
+        this.cachedColorT = colorT;
+      }
+      if (needBg43 && colorT !== this.cachedBg43ColorT) {
+        // `10d @ 0x1074`: `DIWSTRT = $2b81` (1 scanline above standard PAL `$2c` -> shift up by 1 row).
+        var bgLive = this.bgLive;
+        var bgCache = this.bg11bCache;
+        var bg11b = this.bg11b;
+        for (var sy = 0; sy < SRC_H; sy++) {
+          var srcY = sy + 1 < SRC_H ? sy + 1 : SRC_H - 1;
+          var dstBase = sy * SRC_W;
+          var srcBase = srcY * SRC_W;
+          for (var sx = 0; sx < SRC_W; sx++) {
+            bgCache[dstBase + sx] = bgLive[bg11b[srcBase + sx] & 3];
+          }
+        }
+        this.cachedBg43ColorT = colorT;
+      }
+    };
+
+
+  Part11Morph.prototype._ensureSphereSurface = function () {
       var rollCur = this.dispRoll;
       var sU = this.dispSu;
       var sV = this.dispSv;
       var efc = this.dispEfc;
+      if (rollCur === this.cachedDispRoll && sU === this.cachedDispSu &&
+          sV === this.cachedDispSv && efc === this.cachedDispEfc) {
+        return;
+      }
+      this.cachedDispRoll = rollCur;
+      this.cachedDispSu = sU;
+      this.cachedDispSv = sV;
+      this.cachedDispEfc = efc;
+
       var sphIdxCache = this.sphIdxCache;
       var sphMinX = this.sphMinX;
       var sphMaxX = this.sphMaxX;
+      var flip180 = (rollCur & 64) === 0;
+      var rot90 = (rollCur & 63) < 32;
+      var angIdx = (rollCur & 31) * 16;
+      var sinA = sinQ8(angIdx);
+      var cosA = cosQ8(angIdx);
 
-      // Recompute the 208×208 UV/texture/env palette-index disk ONLY when the
-      // 2-VBL double-buffered surface state actually changes (2× faster, 100% bit-exact!).
-      if (rollCur !== this.cachedDispRoll || sU !== this.cachedDispSu ||
-          sV !== this.cachedDispSv || efc !== this.cachedDispEfc) {
-        this.cachedDispRoll = rollCur;
-        this.cachedDispSu = sU;
-        this.cachedDispSv = sV;
-        this.cachedDispEfc = efc;
+      var baseTex = rot90 ? 0 : 64 * 128;
+      var d2Off = rot90
+        ? ((64 - sV) & 127) + (sU << 7)
+        : ((64 + sU) & 127) + (sV << 7);
+      var texSrc = rot90 ? this.tex90 : this.tex11b;
+      var sph11b = this.sph11b;
+      var sphU16 = this.sphU16;
+      var sphV16 = this.sphV16;
+      var envPairs = this.envPairs;
+      var envLen = envPairs.length;
 
-        var flip180 = (rollCur & 64) === 0;
-        var rot90 = (rollCur & 63) < 32;
-        var angIdx = (rollCur & 31) * 16;
-        var sinA = sinQ8(angIdx);
-        var cosA = cosQ8(angIdx);
-
-        var baseTex = rot90 ? 0 : 64 * 128;
-        var d2Off = rot90
-          ? ((64 - sV) & 127) + (sU << 7)
-          : ((64 + sU) & 127) + (sV << 7);
-        var texSrc = rot90 ? this.tex90 : this.tex11b;
-        var sph11b = this.sph11b;
-        var sphU16 = this.sphU16;
-        var sphV16 = this.sphV16;
-        var envPairs = this.envPairs;
-        var envLen = envPairs.length;
-
-        for (var sy = 0; sy < 208; sy++) {
-          var xMin = sphMinX[sy];
-          var xMax = sphMaxX[sy];
-          if (xMin > xMax) continue;
-          var srow = sy * 256;
-          var cRow = sy * 208;
-          var topHalf = sy < 104;
-          var byTop = topHalf ? (sy >> 1) : (103 - (sy >> 1));
-          var uvRow = byTop * 104;
-          var useNeg = (!topHalf) !== flip180;
-
-          for (var sx = xMin; sx <= xMax; sx++) {
-            var shade = sph11b[srow + sx] & 7;
-            if (shade === 0) {
-              sphIdxCache[cRow + sx] = 0;
-              continue;
-            }
-            var bxTop = topHalf ? (sx >> 1) : (103 - (sx >> 1));
-            var uvU = sphU16[uvRow + bxTop];
-            var tv = 0;
-            var eb = 0;
-            if (uvU !== -32768) {
-              var uvV = sphV16[uvRow + bxTop];
-              var uRot = (uvU * cosA - uvV * sinA) >> 16;
-              var vRot = (uvU * sinA + uvV * cosA) >> 16;
-              var uvLin = (vRot << 7) + uRot;
-              var tidxI = useNeg
-                ? baseTex + d2Off - 129 - uvLin
-                : baseTex + d2Off + uvLin;
-              tv = texSrc[tidxI & 16383] & 15;
-
-              var eoff = (uvV >> 8) * 176 + (uvU >> 9);
-              var eidx = topHalf ? (efc + eoff) : (efc - 177 - eoff);
-              if (eidx >= 0 && eidx < envLen) {
-                eb = (envPairs[eidx] >>> (1 - (sx & 1))) & 1;
-              }
-            }
-            sphIdxCache[cRow + sx] = (shade << 5) | tv | (eb << 4);
-          }
-        }
-      }
-
-      // Stamp the cached 208×208 sphere disk at live 50 Hz Copper `(cxOff, cyOff)`
-      var cyOff = cyOffRaw - 1;
-      this.lastSphereD5 = d5;
-      this.lastSphereCyOff = cyOff;
-      this.lastColorT = colorT;
-      var syStart = cyOff < 0 ? -cyOff : 0;
-      var syEnd = cyOff + 208 > SRC_H ? SRC_H - cyOff : 208;
-      for (var sy = syStart; sy < syEnd; sy++) {
-        var x0 = sphMinX[sy];
-        var x1 = sphMaxX[sy];
-        if (x0 > x1) continue;
-        if (x0 + cxOff < 0) x0 = -cxOff;
-        if (x1 + cxOff >= SRC_W) x1 = SRC_W - 1 - cxOff;
-        if (x0 > x1) continue;
-        var dstBase = (sy + cyOff) * SRC_W + cxOff;
+      for (var sy = 0; sy < 208; sy++) {
+        var xMin = sphMinX[sy];
+        var xMax = sphMaxX[sy];
+        if (xMin > xMax) continue;
+        var srow = sy * 256;
         var cRow = sy * 208;
-        for (var sx = x0; sx <= x1; sx++) {
-          var idx = sphIdxCache[cRow + sx];
-          if (idx !== 0) canvas[dstBase + sx] = banks[idx];
+        var topHalf = sy < 104;
+        var byTop = topHalf ? (sy >> 1) : (103 - (sy >> 1));
+        var uvRow = byTop * 104;
+        var useNeg = (!topHalf) !== flip180;
+
+        for (var sx = xMin; sx <= xMax; sx++) {
+          var shade = sph11b[srow + sx] & 7;
+          if (shade === 0) {
+            sphIdxCache[cRow + sx] = 0;
+            continue;
+          }
+          var bxTop = topHalf ? (sx >> 1) : (103 - (sx >> 1));
+          var uvU = sphU16[uvRow + bxTop];
+          var tv = 0;
+          var eb = 0;
+          if (uvU !== -32768) {
+            var uvV = sphV16[uvRow + bxTop];
+            var uRot = (uvU * cosA - uvV * sinA) >> 16;
+            var vRot = (uvU * sinA + uvV * cosA) >> 16;
+            var uvLin = (vRot << 7) + uRot;
+            var tidxI = useNeg
+              ? baseTex + d2Off - 129 - uvLin
+              : baseTex + d2Off + uvLin;
+            tv = texSrc[tidxI & 16383] & 15;
+
+            var eoff = (uvV >> 8) * 176 + (uvU >> 9);
+            var eidx = topHalf ? (efc + eoff) : (efc - 177 - eoff);
+            if (eidx >= 0 && eidx < envLen) {
+              eb = (envPairs[eidx] >>> (1 - (sx & 1))) & 1;
+            }
+          }
+          sphIdxCache[cRow + sx] = (shade << 5) | tv | (eb << 4);
         }
       }
     };
 
 
-  Part11Morph.prototype.render = function (outFb, width, height) {
+  Part11Morph.prototype._stampSphereToBuf = function (dst, dstW, cxOff, cyOff) {
+      var syStart = cyOff < 0 ? -cyOff : 0;
+      var syEnd = cyOff + 208 > SRC_H ? SRC_H - cyOff : 208;
+      var sphMinX = this.sphMinX;
+      var sphMaxX = this.sphMaxX;
+      var sphIdxCache = this.sphIdxCache;
+      var banks = this.banks;
+      for (var sy = syStart; sy < syEnd; sy++) {
+        var x0 = sphMinX[sy];
+        var x1 = sphMaxX[sy];
+        if (x0 > x1) continue;
+        if (x0 + cxOff < 0) x0 = -cxOff;
+        if (x1 + cxOff >= dstW) x1 = dstW - 1 - cxOff;
+        if (x0 > x1) continue;
+        var dstBase = (sy + cyOff) * dstW + cxOff;
+        var cRow = sy * 208;
+        for (var sx = x0; sx <= x1; sx++) {
+          var idx = sphIdxCache[cRow + sx];
+          if (idx !== 0) dst[dstBase + sx] = banks[idx];
+        }
+      }
+    };
+
+
+  Part11Morph.prototype.render = function (outFb, width, height, alpha = 0) {
       var canvas = this.canvas;
       if (!this.isSpherePhase) {
         if (this.allScenesDone || this.sceneBlackVbls > 0) {
@@ -9076,9 +9627,12 @@
         return;
       }
 
+      var wt = resolveWideTarget(width, height, this.wideLoW);
+      this._ensureSpherePalette(this.lastColorT, !wt);
+      this._ensureSphereSurface();
+
       // Native arbitrary-aspect widescreen (`loW * 2 × 256` HIRES / `loW × 256` LoRes) for Part 11B:
       // Full loW×256 AI-outpainted burgundy spiral nebula + sphere bouncing cleanly off both edges!
-      var wt = resolveWideTarget(width, height, this.wideLoW);
       if (wt) {
         var loW = wt.loW;
         if (this.wideBufW !== loW || !this.wideCanvas) {
@@ -9102,38 +9656,26 @@
           }
           this.cachedWideColorT = this.lastColorT;
         }
-        var wCanvas = this.wideCanvas;
-        wCanvas.set(this.wideBg11bCache);
 
         // Exact arbitrary-width ping-pong bounce (`disk [32..176]` hits x=0 and x=loW at 2 px/VBL!)
         var halfSpan = (loW - 144) >>> 1;
-        var xmW = (this.lastSphereD5 % (halfSpan * 2)) - halfSpan;
-        var cxOffW = Math.abs(xmW) * 2 - 32;
+        var a = (alpha > 0 && alpha < 1 && this.hasPrevSpherePos) ? alpha : 0;
+        var curCxW = Math.abs((this.lastSphereD5 % (halfSpan * 2)) - halfSpan) * 2 - 32;
+        var cxOffW = curCxW;
         var cyOff = this.lastSphereCyOff;
-        var syStart = cyOff < 0 ? -cyOff : 0;
-        var syEnd = cyOff + 208 > SRC_H ? SRC_H - cyOff : 208;
-        var sphMinX = this.sphMinX;
-        var sphMaxX = this.sphMaxX;
-        var sphIdxCache = this.sphIdxCache;
-        var banks = this.banks;
-        for (var sy = syStart; sy < syEnd; sy++) {
-          var x0 = sphMinX[sy];
-          var x1 = sphMaxX[sy];
-          if (x0 > x1) continue;
-          if (x0 + cxOffW < 0) x0 = -cxOffW;
-          if (x1 + cxOffW >= loW) x1 = loW - 1 - cxOffW;
-          if (x0 > x1) continue;
-          var dstBase = (sy + cyOff) * loW + cxOffW;
-          var cRow = sy * 208;
-          for (var sx = x0; sx <= x1; sx++) {
-            var idx = sphIdxCache[cRow + sx];
-            if (idx !== 0) wCanvas[dstBase + sx] = banks[idx];
-          }
+        if (a > 0) {
+          var prevCxW = Math.abs((this.prevSphereD5 % (halfSpan * 2)) - halfSpan) * 2 - 32;
+          cxOffW = Math.round(prevCxW + (curCxW - prevCxW) * a);
+          cyOff = Math.round(this.prevSphereCyOff + (this.lastSphereCyOff - this.prevSphereCyOff) * a);
         }
 
         if (!wt.hires) {
-          outFb.set(wCanvas);
+          outFb.set(this.wideBg11bCache);
+          this._stampSphereToBuf(outFb, loW, cxOffW, cyOff);
         } else {
+          var wCanvas = this.wideCanvas;
+          wCanvas.set(this.wideBg11bCache);
+          this._stampSphereToBuf(wCanvas, loW, cxOffW, cyOff);
           for (var i = 0, d = 0; i < loW * SRC_H; i++, d += 2) {
             var px = wCanvas[i];
             outFb[d] = px;
@@ -9143,10 +9685,23 @@
         return;
       }
 
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevSpherePos) ? alpha : 0;
+      var cxOff43 = a > 0
+        ? Math.round(this.prevSphereCxOff + (this.lastSphereCxOff - this.prevSphereCxOff) * a)
+        : this.lastSphereCxOff;
+      var cyOff43 = a > 0
+        ? Math.round(this.prevSphereCyOff + (this.lastSphereCyOff - this.prevSphereCyOff) * a)
+        : this.lastSphereCyOff;
+
       if (width === SRC_W && height === SRC_H) {
-        outFb.set(canvas);
+        outFb.set(this.bg11bCache);
+        this._stampSphereToBuf(outFb, SRC_W, cxOff43, cyOff43);
         return;
       }
+
+      canvas.set(this.bg11bCache);
+      this._stampSphereToBuf(canvas, SRC_W, cxOff43, cyOff43);
+
       if (width === 640 && height === SRC_H) {
         for (var y = 0; y < SRC_H; y++) {
           var srcBase = y * SRC_W;
@@ -9289,6 +9844,14 @@
     var hx = (d1 >> 1) - 256;
     if (hx <= -128) return null;
     return hx;
+  }
+
+  function spriteXPosInterp(vbl, alpha) {
+    var cur = spriteXPos(vbl);
+    if (cur === null || !(alpha > 0 && alpha < 1) || vbl <= 0) return cur;
+    var prev = spriteXPos(vbl - 1);
+    if (prev === null || prev === cur) return cur;
+    return Math.round(prev + (cur - prev) * alpha);
   }
 
 
@@ -9679,7 +10242,7 @@
     };
 
 
-  Part12Plasma.prototype.render = function (outFb, width, height) {
+  Part12Plasma.prototype.render = function (outFb, width, height, alpha = 0) {
       if (this.done) {
         outFb.fill(BLACK_ABGR, 0, width * height);
         return;
@@ -9713,7 +10276,7 @@
           wRowOrder[i] = 85 - wBot[42 - i];
           wRowOrder[43 + i] = wBot[i];
         }
-        var sprXOpt = this.suppressSprite ? null : spriteXPos(this.vbl);
+        var sprXOpt = this.suppressSprite ? null : spriteXPosInterp(this.vbl, alpha);
         var hasSpr = sprXOpt !== null;
         var sprX = hasSpr ? sprXOpt : 0;
         var sprRaw = this.sprRaw;
@@ -9793,7 +10356,7 @@
         rowOrder[43 + i] = botRows[i];
       }
 
-      var sprXOpt = this.suppressSprite ? null : spriteXPos(this.vbl);
+      var sprXOpt = this.suppressSprite ? null : spriteXPosInterp(this.vbl, alpha);
       var hasSpr = sprXOpt !== null;
       var sprX = hasSpr ? sprXOpt : 0;
       var sprRaw = this.sprRaw;
@@ -9884,9 +10447,9 @@
 
 
   /** Returns active HIRES 128×32 hardware sprite descriptor for GPU overlay compositing. */
-  Part12Plasma.prototype.getHardwareSprite = function () {
+  Part12Plasma.prototype.getHardwareSprite = function (alpha = 0) {
       if (this.done) return null;
-      var hx = spriteXPos(this.vbl);
+      var hx = spriteXPosInterp(this.vbl, alpha);
       if (hx === null || hx >= 640 || hx + 128 <= 0) return null;
       return {
         pixels: this.sprRaw,
@@ -10398,12 +10961,16 @@
     };
 
 
-  Part13Scroller.prototype._rebuildWideFrame = function () {
+  Part13Scroller.prototype._rebuildWideFrame = function (alpha = 0) {
       this.wideDirty = false;
       var loW = this.wBufLoW;
       var frameH = this.wFrameH;
       var fxOff = this.wFxOff;
       var fyOff = this.wFyOff;
+      var back = (alpha > 0 && alpha < 1 && this.vbl > 4) ? (1 - alpha) : 0;
+      var ox = back > 0 ? Math.round(this.velX * back) : 0;
+      var oy = back > 0 ? Math.round(this.velY * back) : 0;
+      var oz = back > 0 ? Math.round(this.velZ * back) : 0;
       var mask = this.wideMask;
       mask.fill(0);
       var sx = this.sxScratch;
@@ -10416,13 +10983,13 @@
           if (c.count < 3) continue;
           var ok = true;
           for (var pi = 0; pi < c.count; pi++) {
-            var denom = (c.z[pi] >> 8) + 128;
+            var denom = ((c.z[pi] - oz) >> 8) + 128;
             if (denom <= 1) {
               ok = false;
               break;
             }
-            sx[pi] = divTrunc(c.x[pi], denom) + 176 + fxOff;
-            sy[pi] = divTrunc(c.y[pi], denom) + 48 + fyOff;
+            sx[pi] = divTrunc(c.x[pi] - ox, denom) + 176 + fxOff;
+            sy[pi] = divTrunc(c.y[pi] - oy, denom) + 48 + fyOff;
           }
           if (ok) {
             this.drawFilledPolyW(mask, loW, frameH, sx, sy, c.count);
@@ -10458,9 +11025,13 @@
     };
 
 
-  Part13Scroller.prototype._rebuildFrame = function () {
+  Part13Scroller.prototype._rebuildFrame = function (alpha = 0) {
       this.dirty = false;
       // 3. Project & XOR-fill all active 3D contours onto 352×96 bitplane 5
+      var back = (alpha > 0 && alpha < 1 && this.vbl > 4) ? (1 - alpha) : 0;
+      var ox = back > 0 ? Math.round(this.velX * back) : 0;
+      var oy = back > 0 ? Math.round(this.velY * back) : 0;
+      var oz = back > 0 ? Math.round(this.velZ * back) : 0;
       this.mask.fill(0);
       var sx = this.sxScratch;
       var sy = this.syScratch;
@@ -10472,13 +11043,13 @@
           if (c.count < 3) continue;
           var ok = true;
           for (var pi = 0; pi < c.count; pi++) {
-            var denom = (c.z[pi] >> 8) + 128;
+            var denom = ((c.z[pi] - oz) >> 8) + 128;
             if (denom <= 1) {
               ok = false;
               break;
             }
-            sx[pi] = divTrunc(c.x[pi], denom) + 176;
-            sy[pi] = divTrunc(c.y[pi], denom) + 48;
+            sx[pi] = divTrunc(c.x[pi] - ox, denom) + 176;
+            sy[pi] = divTrunc(c.y[pi] - oy, denom) + 48;
           }
           if (ok) {
             this.drawFilledPoly(sx, sy, c.count);
@@ -10512,7 +11083,8 @@
     };
 
 
-  Part13Scroller.prototype.render = function (outFb, width, height) {
+  Part13Scroller.prototype.render = function (outFb, width, height, alpha = 0) {
+      var a = (alpha > 0 && alpha < 1 && this.vbl > 4) ? alpha : 0;
       // Native arbitrary-aspect widescreen 3D extruded chrome scroller
       var wt = resolveWideTarget(width, height, this.wideLoW);
       if (wt) {
@@ -10520,7 +11092,10 @@
         this.wideEnabled = true;
         this.wideLoW = loW;
         this._ensureWideBuffers(loW);
-        if (this.wideDirty) this._rebuildWideFrame();
+        if (this.wideDirty || a > 0) {
+          this._rebuildWideFrame(a);
+          if (a > 0) this.wideDirty = true;
+        }
         var pal = this.pal;
         var wFb = this.wideFb;
         var frameH = this.wFrameH;
@@ -10567,7 +11142,10 @@
         return;
       }
 
-      if (this.dirty) this._rebuildFrame();
+      if (this.dirty || a > 0) {
+        this._rebuildFrame(a);
+        if (a > 0) this.dirty = true;
+      }
       var pal = this.pal;
       var fb96 = this.fb96;
       var lastRow = (FRAME_H - 1) * FRAME_W;
@@ -11259,6 +11837,16 @@
       this.flyA1 = -539;
       this.flyA2 = -231;
       this.flyZ = 0x0078;
+      this.prevProjA0 = -385;
+      this.prevProjA1 = -539;
+      this.prevProjA2 = -231;
+      this.prevProjZ = 0x0078;
+      this.curProjA0 = -385;
+      this.curProjA1 = -539;
+      this.curProjA2 = -231;
+      this.curProjZ = 0x0078;
+      this.hasPrevFly = false;
+      this.flyProjDirty = false;
       this.flyPal.fill(BLACK_ABGR);
       for (var i = 1; i < 8; i++) this.flyPal[i] = this.flyRamp[20];
       this.flyCanvas.fill(BLACK_ABGR);
@@ -11270,9 +11858,38 @@
 
 
   Part14End.prototype.stepFlyVbl = function () {
-      var d0 = this.flyA0 & 0x0FFE;
-      var d1 = this.flyA1 & 0x0FFE;
-      var d2 = this.flyA2 & 0x0FFE;
+      if (!this.hasPrevFly) {
+        this.prevProjA0 = this.flyA0;
+        this.prevProjA1 = this.flyA1;
+        this.prevProjA2 = this.flyA2;
+        this.prevProjZ = this.flyZ;
+        this.hasPrevFly = true;
+      } else {
+        this.prevProjA0 = this.curProjA0;
+        this.prevProjA1 = this.curProjA1;
+        this.prevProjA2 = this.curProjA2;
+        this.prevProjZ = this.curProjZ;
+      }
+      this.curProjA0 = this.flyA0;
+      this.curProjA1 = this.flyA1;
+      this.curProjA2 = this.flyA2;
+      this.curProjZ = this.flyZ;
+      this.flyProjDirty = false;
+      this._projectFly(this.flyA0, this.flyA1, this.flyA2, this.flyZ);
+
+      if (this.flyZ < 0x0C80) {
+        this.flyA0 += 5;
+        this.flyA1 += 7;
+        this.flyA2 += 3;
+        this.flyZ += 0x28;
+      }
+    };
+
+
+  Part14End.prototype._projectFly = function (a0In, a1In, a2In, zIn) {
+      var d0 = a0In & 0x0FFE;
+      var d1 = a1In & 0x0FFE;
+      var d2 = a2In & 0x0FFE;
       var d7 = 0x0FFE;
 
       var d3 = (d0 - d1) & d7;
@@ -11306,7 +11923,7 @@
       for (var i = 0; i < 12; i++) {
         var v = this.flyVerts[i];
         var rz = (m6 * v[0] + m7 * v[1] + m8 * v[2]) >> 8;
-        var denom = Math.max(24, rz + this.flyZ);
+        var denom = Math.max(24, rz + zIn);
         var rx = (m0 * v[0] + m1 * v[1] + m2 * v[2]) >> 8;
         var ry = (m3 * v[0] + m4 * v[1] + m5 * v[2]) >> 8;
         pz[i] = rz;
@@ -11356,17 +11973,23 @@
       this.flyVisCount = visCount;
       this.flyDirty = true;
       this.wideFlyDirty = true;
-
-      if (this.flyZ < 0x0C80) {
-        this.flyA0 += 5;
-        this.flyA1 += 7;
-        this.flyA2 += 3;
-        this.flyZ += 0x28;
-      }
     };
 
 
-  Part14End.prototype.renderFly = function (outFb, width, height) {
+  Part14End.prototype.renderFly = function (outFb, width, height, alpha = 0) {
+      var a = (alpha > 0 && alpha < 1 && this.hasPrevFly && this.prevProjZ !== this.curProjZ) ? alpha : 0;
+      if (a > 0) {
+        this._projectFly(
+          Math.round(this.prevProjA0 + (this.curProjA0 - this.prevProjA0) * a),
+          Math.round(this.prevProjA1 + (this.curProjA1 - this.prevProjA1) * a),
+          Math.round(this.prevProjA2 + (this.curProjA2 - this.prevProjA2) * a),
+          Math.round(this.prevProjZ + (this.curProjZ - this.prevProjZ) * a)
+        );
+        this.flyProjDirty = true;
+      } else if (this.flyProjDirty) {
+        this.flyProjDirty = false;
+        this._projectFly(this.curProjA0, this.curProjA1, this.curProjA2, this.curProjZ);
+      }
       // Native arbitrary-aspect widescreen — unclipped 3D tumble!
       var wt = resolveWideTarget(width, height, this.wideLoW);
       if (wt) {
@@ -12085,9 +12708,9 @@
    * effects with native widescreen math (e.g. Part 2 Voxel Landscape) draw edge-to-edge,
    * while fixed 4:3 artwork renders centered with crisp black pillarboxes (zero stretching).
    */
-  DemoEngine.prototype.render = function (outFb, width, height) {
+  DemoEngine.prototype.render = function (outFb, width, height, alpha = 0) {
       if (this.prevStage === ActiveStage.PART2_VOXEL) {
-        this.part2.renderVoxel(outFb, width, height);
+        this.part2.renderVoxel(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART3_TITLE) {
@@ -12095,11 +12718,11 @@
         return;
       }
       if (this.prevStage === ActiveStage.PART4_SPHERE) {
-        this.part4.render(outFb, width, height);
+        this.part4.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART5_GOURAUD) {
-        this.part5.render(outFb, width, height);
+        this.part5.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART6_CRACK) {
@@ -12107,15 +12730,15 @@
         return;
       }
       if (this.prevStage === ActiveStage.PART7_BEAMS) {
-        this.part7.render(outFb, width, height);
+        this.part7.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART8_VOID) {
-        this.part8.render(outFb, width, height);
+        this.part8.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART9_WARPER) {
-        this.part9.render(outFb, width, height);
+        this.part9.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART10_FLASH) {
@@ -12123,19 +12746,19 @@
         return;
       }
       if (this.prevStage === ActiveStage.PART11_MORPH) {
-        this.part11.render(outFb, width, height);
+        this.part11.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART12_PLASMA) {
-        this.part12.render(outFb, width, height);
+        this.part12.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART13_SCROLLER) {
-        this.part13.render(outFb, width, height);
+        this.part13.render(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART14_FLY) {
-        this.part14.renderFly(outFb, width, height);
+        this.part14.renderFly(outFb, width, height, alpha);
         return;
       }
       if (this.prevStage === ActiveStage.PART14_END) {
@@ -12143,7 +12766,7 @@
         return;
       }
       if (width === 640 || width === 320) {
-        this._renderStage(outFb, width, height);
+        this._renderStage(outFb, width, height, alpha);
         return;
       }
 
@@ -12155,7 +12778,7 @@
         this._fb43 = new Uint32Array(need);
       }
       var coreFb = this._fb43;
-      this._renderStage(coreFb, coreW, height);
+      this._renderStage(coreFb, coreW, height, alpha);
 
       var padX = (width - coreW) >> 1;
       var rightStart = padX + coreW;
@@ -12169,23 +12792,23 @@
     };
 
 
-  DemoEngine.prototype._renderStage = function (outFb, width, height) {
+  DemoEngine.prototype._renderStage = function (outFb, width, height, alpha = 0) {
       switch (this.prevStage) {
         case ActiveStage.PART1_INTRO: this.part1.render(outFb, width, height); break;
         case ActiveStage.PART2_GLITCH: this.part2.renderGlitch(this.part1, outFb, width, height); break;
-        case ActiveStage.PART2_VOXEL: this.part2.renderVoxel(outFb, width, height); break;
+        case ActiveStage.PART2_VOXEL: this.part2.renderVoxel(outFb, width, height, alpha); break;
         case ActiveStage.PART3_TITLE: this.part3.render(outFb, width, height); break;
-        case ActiveStage.PART4_SPHERE: this.part4.render(outFb, width, height); break;
-        case ActiveStage.PART5_GOURAUD: this.part5.render(outFb, width, height); break;
+        case ActiveStage.PART4_SPHERE: this.part4.render(outFb, width, height, alpha); break;
+        case ActiveStage.PART5_GOURAUD: this.part5.render(outFb, width, height, alpha); break;
         case ActiveStage.PART6_CRACK: this.part6.render(outFb, width, height); break;
-        case ActiveStage.PART7_BEAMS: this.part7.render(outFb, width, height); break;
-        case ActiveStage.PART8_VOID: this.part8.render(outFb, width, height); break;
-        case ActiveStage.PART9_WARPER: this.part9.render(outFb, width, height); break;
+        case ActiveStage.PART7_BEAMS: this.part7.render(outFb, width, height, alpha); break;
+        case ActiveStage.PART8_VOID: this.part8.render(outFb, width, height, alpha); break;
+        case ActiveStage.PART9_WARPER: this.part9.render(outFb, width, height, alpha); break;
         case ActiveStage.PART10_FLASH: this.part10.render(outFb, width, height); break;
-        case ActiveStage.PART11_MORPH: this.part11.render(outFb, width, height); break;
-        case ActiveStage.PART12_PLASMA: this.part12.render(outFb, width, height); break;
-        case ActiveStage.PART13_SCROLLER: this.part13.render(outFb, width, height); break;
-        case ActiveStage.PART14_FLY: this.part14.renderFly(outFb, width, height); break;
+        case ActiveStage.PART11_MORPH: this.part11.render(outFb, width, height, alpha); break;
+        case ActiveStage.PART12_PLASMA: this.part12.render(outFb, width, height, alpha); break;
+        case ActiveStage.PART13_SCROLLER: this.part13.render(outFb, width, height, alpha); break;
+        case ActiveStage.PART14_FLY: this.part14.renderFly(outFb, width, height, alpha); break;
         case ActiveStage.PART14_END: this.part14.render(outFb, width, height); break;
       }
     };
@@ -12235,10 +12858,60 @@
     };
 
 
+  /** Returns true when the current stage has continuous 60/120 Hz sub-VBL motion. */
+  DemoEngine.prototype.isInterpolatedStage = function () {
+      switch (this.prevStage) {
+        case ActiveStage.PART2_VOXEL:
+          return this.part2.hasPrevVoxel && !this.part2.flashWhite;
+        case ActiveStage.PART4_SPHERE:
+          return this.part4.hasPrevSphere;
+        case ActiveStage.PART5_GOURAUD:
+          return this.part5.hasPrevGouraud;
+        case ActiveStage.PART7_BEAMS:
+          return this.part7.hasPrevBeams;
+        case ActiveStage.PART8_VOID:
+          return !this.part8.inPhaseB && this.part8.hasPrevVoid;
+        case ActiveStage.PART9_WARPER:
+          return !this.part9.suppressSprite && this.part9.displayOn &&
+            this.part9.sprVisible && this.part9.prevSprVisible &&
+            this.part9.sprHx !== this.part9.prevSprHx;
+        case ActiveStage.PART11_MORPH:
+          return this.part11.isSpherePhase && this.part11.hasPrevSpherePos;
+        case ActiveStage.PART12_PLASMA:
+          return !this.part12.done && !this.part12.suppressSprite;
+        case ActiveStage.PART13_SCROLLER:
+          return this.part13.vbl > 4;
+        case ActiveStage.PART14_FLY:
+          return this.part14.hasPrevFly && this.part14.prevProjZ !== this.part14.curProjZ;
+        default:
+          return false;
+      }
+    };
+
+
+  /** Returns true when the current stage needs HIRES (`640+` wide) playfield resolution. */
+  DemoEngine.prototype.isHiresStage = function () {
+      switch (this.prevStage) {
+        case ActiveStage.PART1_INTRO:
+        case ActiveStage.PART2_VOXEL:
+        case ActiveStage.PART8_VOID:
+        case ActiveStage.PART10_FLASH:
+        case ActiveStage.PART14_END:
+          return true;
+        case ActiveStage.PART9_WARPER:
+        case ActiveStage.PART12_PLASMA:
+          // LoRes playfield + HIRES GPU hardware sprite when `hwSpriteActive` is engaged!
+          return !this.part9.suppressSprite;
+        default:
+          return false;
+      }
+    };
+
+
   /** Returns active HIRES hardware sprite (`"MOTION BLUR"` / `"PLASMA ZOOM"`) for GPU overlay. */
-  DemoEngine.prototype.getHardwareSprite = function () {
-      if (this.prevStage === ActiveStage.PART9_WARPER) return this.part9.getHardwareSprite();
-      if (this.prevStage === ActiveStage.PART12_PLASMA) return this.part12.getHardwareSprite();
+  DemoEngine.prototype.getHardwareSprite = function (alpha = 0) {
+      if (this.prevStage === ActiveStage.PART9_WARPER) return this.part9.getHardwareSprite(alpha);
+      if (this.prevStage === ActiveStage.PART12_PLASMA) return this.part12.getHardwareSprite(alpha);
       return null;
     };
     return { ActiveStage: ActiveStage, STAGE_MENU: STAGE_MENU, DemoEngine: DemoEngine };
@@ -12268,9 +12941,15 @@
     ? globalThis
     : (typeof window !== 'undefined' ? window : self);
 
-  var CHUNK_VBLS = 25;         // 0.50 s per pre-rendered AudioBuffer (exact 25 PAL VBLs)
-  var LOOKAHEAD_SEC = 2.5;     // Keep 2.5 s of native audio queued ahead of ctx.currentTime
+  var CHUNK_VBLS = 10;         // 0.20 s chunks (fast pre-roll + snappy Worker streaming)
+  var LOOKAHEAD_SEC = 2.0;     // Keep 2.0 s of native audio queued ahead of ctx.currentTime
   var VBL_PERIOD_SEC = 1.0 / PAL_VBL_HZ;
+
+  function perfNowMs() {
+    return (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now()
+      : Date.now();
+  }
 
   function isSmartTvBrowser() {
     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
@@ -12301,11 +12980,25 @@
       this.muted = false;
       this._blobUrl = null;
 
-      // Lookahead AudioBufferSourceNode scheduler state (iOS 9 / file:// fallback)
+      // Lookahead AudioBufferSourceNode scheduler state (Smart TV / iOS 9 / file:// fallback)
       this._activeSources = [];
       this._vblTimeline = [];
       this._nextChunkTime = 0;
       this._schedTimer = 0;
+
+      // Off-thread Worker pre-render queue & PLL clock interpolation (unlocks 50/60/120 Hz!)
+      this._worker = null;
+      this._workerBlobUrl = null;
+      this._workerGen = 1;
+      this._workerQueue = [];
+      this._workerInFlight = 0;
+      this._lastRawCtxTime = -1;
+      this._anchorCtxTime = 0;
+      this._anchorPerfMs = 0;
+      this._lastSmoothTime = 0;
+      this._lastVblAudioTime = 0;
+      this.vblAlpha = 0;
+      this._wClockMs = 0;
     }
 
 
@@ -12414,6 +13107,15 @@
           var msg = ev.data;
           if (msg && msg.type === 'vbls' && !self.paused) {
             var list = msg.syncWords;
+            var pNow = perfNowMs();
+            if (self._wClockMs === 0) {
+              self._wClockMs = pNow;
+            } else {
+              self._wClockMs += list.length * 20.0;
+              var err = pNow - self._wClockMs;
+              if (err > 60 || err < -60) self._wClockMs = pNow;
+              else self._wClockMs += err * 0.15;
+            }
             for (var i = 0; i < list.length; i++) {
               self.onVbl(list[i]);
             }
@@ -12433,23 +13135,81 @@
     };
 
 
+  WebAudioDriver.prototype._initModWorker = function (pos, row, skipVbls) {
+      if (this._worker || typeof Worker !== 'function' || typeof Blob === 'undefined' || typeof URL === 'undefined') return;
+      try {
+        var wCode = buildModWorkerCode();
+        var wBlob = new Blob([wCode], { type: 'application/javascript' });
+        this._workerBlobUrl = URL.createObjectURL(wBlob);
+        var w = new Worker(this._workerBlobUrl);
+        var self = this;
+        w.onmessage = function (ev) {
+          var m = ev.data;
+          if (!m || m.type !== 'chunk') return;
+          if ((m.gen | 0) !== (self._workerGen | 0)) return;
+          if (self._workerInFlight > 0) self._workerInFlight--;
+          self._workerQueue.push(m);
+        };
+        w.onerror = function () {
+          try { w.terminate(); } catch (_) {}
+          self._worker = null;
+          self._workerInFlight = 0;
+        };
+        this._worker = w;
+        var modCopy = new Uint8Array(this.modBytes.byteLength);
+        modCopy.set(this.modBytes);
+        var initCount = 10;
+        this._workerInFlight = initCount;
+        w.postMessage({
+          type: 'init',
+          gen: this._workerGen,
+          modBuffer: modCopy.buffer,
+          sampleRate: this.ctx.sampleRate,
+          pos: pos,
+          row: row,
+          skipVbls: skipVbls,
+          chunkVbls: CHUNK_VBLS,
+          count: initCount,
+        }, [modCopy.buffer]);
+      } catch (_) {
+        this._worker = null;
+        this._workerInFlight = 0;
+      }
+    };
+
+
+  WebAudioDriver.prototype._resetClockPll = function () {
+      this._lastRawCtxTime = -1;
+      this._anchorCtxTime = 0;
+      this._anchorPerfMs = perfNowMs();
+      this._lastSmoothTime = 0;
+      this._lastVblAudioTime = 0;
+      this.vblAlpha = 0;
+      this._wClockMs = 0;
+    };
+
+
   WebAudioDriver.prototype._initBufferScheduler = function (pos, row, delaySec) {
       var self = this;
       var player = new ModPlayer(this.modBytes, this.ctx.sampleRate);
       player.seek(pos, row);
       this.fallbackPlayer = player;
       this._clearScheduledBuffers();
+      this._resetClockPll();
 
-      // Schedule first audio chunk directly at `currentTime + delaySec` inside the
-      // tap gesture so iOS 9 Safari locks in the hardware audio session immediately!
+      // Pre-roll 1 tiny 5-VBL chunk synchronously in tap gesture to lock iOS/TV hardware audio,
+      // and stream all remaining 10-VBL chunks off-thread from our Blob Worker!
       this.paused = false;
-      this._nextChunkTime = this.ctx.currentTime + Math.max(0.05, delaySec || 0);
+      var firstDelay = Math.max(0.05, delaySec || 0);
+      this._nextChunkTime = this.ctx.currentTime + firstDelay;
+      this._scheduleSingleSyncChunk(10);
+      this._initModWorker(pos, row, 10);
       this._pumpBufferQueue();
 
       if (this._schedTimer) clearInterval(this._schedTimer);
       this._schedTimer = setInterval(function () {
         self._pumpBufferQueue();
-      }, 200);
+      }, 120);
     };
 
 
@@ -12462,6 +13222,51 @@
       }
       this._activeSources.length = 0;
       this._vblTimeline.length = 0;
+      this._workerQueue.length = 0;
+    };
+
+
+  WebAudioDriver.prototype._schedulePcmChunk = function (outL, outR, swList, vblCount, frames) {
+      var chunkStart = this._nextChunkTime;
+      var audioBuf = this.ctx.createBuffer(2, frames, this.ctx.sampleRate);
+      audioBuf.getChannelData(0).set(outL);
+      audioBuf.getChannelData(1).set(outR);
+
+      var timeline = this._vblTimeline;
+      var tickSec = (frames / CHUNK_VBLS) / this.ctx.sampleRate;
+      var tickBase = CHUNK_VBLS > vblCount ? (CHUNK_VBLS - vblCount) : 0;
+      for (var i = 0; i < vblCount; i++) {
+        timeline.push({ time: chunkStart + (i + tickBase) * tickSec, sw: swList[i] });
+      }
+
+      var src = this.ctx.createBufferSource();
+      src.buffer = audioBuf;
+      src.connect(this.gainNode);
+      var self = this;
+      src.onended = function () {
+        var idx = self._activeSources.indexOf(src);
+        if (idx >= 0) self._activeSources.splice(idx, 1);
+      };
+      if (typeof src.start === 'function') src.start(chunkStart);
+      else if (typeof src.noteOn === 'function') src.noteOn(chunkStart);
+      this._activeSources.push(src);
+
+      this._nextChunkTime = chunkStart + frames / this.ctx.sampleRate;
+    };
+
+
+  WebAudioDriver.prototype._scheduleSingleSyncChunk = function (vblCount) {
+      if (!this.ctx || !this.fallbackPlayer) return;
+      var player = this.fallbackPlayer;
+      var chunkFrames = player.samplesPerTick * vblCount;
+      var outL = new Float32Array(chunkFrames);
+      var outR = new Float32Array(chunkFrames);
+      var swList = new Int32Array(vblCount);
+      var vblIdx = 0;
+      player.renderStereoF32(outL, outR, function (sw) {
+        if (vblIdx < vblCount) swList[vblIdx++] = sw;
+      });
+      this._schedulePcmChunk(outL, outR, swList, vblIdx, chunkFrames);
     };
 
 
@@ -12470,85 +13275,125 @@
       if (!this.ctx || !this.fallbackPlayer || this.paused) return;
 
       var now = this.ctx.currentTime;
-      // Recover cleanly if tab was backgrounded
       if (this._nextChunkTime < now - 0.1) {
         this._nextChunkTime = now + 0.05;
       }
 
-      var player = this.fallbackPlayer;
-      var chunkFrames = player.samplesPerTick * CHUNK_VBLS;
-      var chunkDur = chunkFrames / this.ctx.sampleRate;
       var targetHorizon = now + LOOKAHEAD_SEC;
-      // Always schedule 1 chunk immediately on initial pre-roll so iOS 9 locks
-      // the hardware audio session synchronously inside the tap gesture.
-      if (this._activeSources.length === 0 && targetHorizon <= this._nextChunkTime) {
-        targetHorizon = this._nextChunkTime + 0.01;
+      if (this._worker) {
+        while (this._nextChunkTime < targetHorizon && this._workerQueue.length > 0) {
+          var msg = this._workerQueue.shift();
+          this._schedulePcmChunk(
+            new Float32Array(msg.lBuf),
+            new Float32Array(msg.rBuf),
+            new Int32Array(msg.swBuf),
+            msg.vbls,
+            msg.frames
+          );
+          // Keep fallbackPlayer in sync only if Worker dies
+        }
+        var desiredQueued = 8;
+        var deficit = desiredQueued - (this._workerQueue.length + this._workerInFlight);
+        if (deficit > 0) {
+          this._workerInFlight += deficit;
+          this._worker.postMessage({
+            type: 'more',
+            gen: this._workerGen,
+            chunkVbls: CHUNK_VBLS,
+            count: deficit,
+          });
+        }
+        return;
       }
 
-      // Limit to at most 2 chunks per pump call so scheduling stays snappy (~15 ms)
-      var built = 0;
-      while (this._nextChunkTime < targetHorizon && built < 2) {
-        var chunkStart = this._nextChunkTime;
-        var audioBuf = this.ctx.createBuffer(2, chunkFrames, this.ctx.sampleRate);
-        var outL = audioBuf.getChannelData(0);
-        var outR = audioBuf.getChannelData(1);
-
-        var vblIdx = 0;
-        var timeline = this._vblTimeline;
-        player.renderStereoF32(outL, outR, function (sw) {
-          timeline.push({ time: chunkStart + vblIdx * VBL_PERIOD_SEC, sw: sw });
-          vblIdx++;
-        });
-
-        var src = this.ctx.createBufferSource();
-        src.buffer = audioBuf;
-        src.connect(this.gainNode);
-        var self = this;
-        src.onended = function () {
-          var idx = self._activeSources.indexOf(src);
-          if (idx >= 0) self._activeSources.splice(idx, 1);
-        };
-        if (typeof src.start === 'function') src.start(chunkStart);
-        else if (typeof src.noteOn === 'function') src.noteOn(chunkStart);
-        this._activeSources.push(src);
-
-        this._nextChunkTime = chunkStart + chunkDur;
-        built++;
+      // Main-thread fallback (when Web Workers are unavailable): limit to 1 chunk of 10 VBLs (< 3 ms)
+      if (this._nextChunkTime < targetHorizon) {
+        this._scheduleSingleSyncChunk(CHUNK_VBLS);
       }
     };
 
 
   /**
-   * Flushes any scheduled VBL ticks whose hardware `AudioContext.currentTime`
-   * has arrived (no-op in `AudioWorklet` mode where ticks arrive via port).
+   * Flushes scheduled VBL ticks using a sub-quantum PLL clock (`performance.now()` anchored on
+   * `AudioContext.currentTime` edges), unlocking 50/60/120 Hz visual pacing on LG ALSA (`23.4 Hz` step)!
    */
   WebAudioDriver.prototype.pollVbls = function () {
       if (this.mode !== 'buffer' || !this.ctx || this.paused) return;
-      var now = this.ctx.currentTime;
+      var rawNow = this.ctx.currentTime;
+      var pNow = perfNowMs();
+      if (rawNow !== this._lastRawCtxTime) {
+        this._lastRawCtxTime = rawNow;
+        this._anchorCtxTime = rawNow;
+        this._anchorPerfMs = pNow;
+      }
+      var elapsedSec = (pNow - this._anchorPerfMs) * 0.001;
+      if (elapsedSec < 0) elapsedSec = 0;
+      else if (elapsedSec > 0.065) elapsedSec = 0.065;
+
+      var smoothNow = this._anchorCtxTime + elapsedSec;
+      if (smoothNow < this._lastSmoothTime) smoothNow = this._lastSmoothTime;
+      this._lastSmoothTime = smoothNow;
+
       var tl = this._vblTimeline;
       var flushed = 0;
-      while (flushed < tl.length && tl[flushed].time <= now) {
+      while (flushed < tl.length && tl[flushed].time <= smoothNow) {
+        this._lastVblAudioTime = tl[flushed].time;
         this.onVbl(tl[flushed].sw);
         flushed++;
       }
       if (flushed > 0) {
         tl.splice(0, flushed);
       }
-      if (this._nextChunkTime < now + LOOKAHEAD_SEC) {
+      if (this._lastVblAudioTime > 0) {
+        var a = (smoothNow - this._lastVblAudioTime) / VBL_PERIOD_SEC;
+        this.vblAlpha = a < 0 ? 0 : (a > 0.999 ? 0.999 : a);
+      } else {
+        this.vblAlpha = 0;
+      }
+      if (this._nextChunkTime < rawNow + LOOKAHEAD_SEC) {
         this._pumpBufferQueue();
       }
+    };
+
+
+  /** Returns continuous sub-VBL fraction `alpha ∈ [0, 1)` between the last and next 50 Hz PAL VBL. */
+  WebAudioDriver.prototype.getVblAlpha = function () {
+      if (this.paused) return 0;
+      if (this.mode === 'buffer') return this.vblAlpha;
+      if (this.mode === 'worklet' && this._wClockMs > 0) {
+        var wa = (perfNowMs() - this._wClockMs) / 20.0;
+        return wa < 0 ? 0 : (wa > 0.999 ? 0.999 : wa);
+      }
+      return 0;
     };
 
 
   WebAudioDriver.prototype.seek = function (pos, row) {
       if (row === undefined) row = 0;
       if (this.workletNode) {
+        this._wClockMs = 0;
         this.workletNode.port.postMessage({ type: 'seek', pos: pos, row: row });
       } else if (this.fallbackPlayer) {
+        this._workerGen++;
+        this._workerInFlight = 0;
         this._clearScheduledBuffers();
+        this._resetClockPll();
         this.fallbackPlayer.seek(pos, row);
         if (!this.paused && this.ctx) {
           this._nextChunkTime = this.ctx.currentTime + 0.05;
+          this._scheduleSingleSyncChunk(10);
+          if (this._worker) {
+            this._workerInFlight = 8;
+            this._worker.postMessage({
+              type: 'seek',
+              gen: this._workerGen,
+              pos: pos,
+              row: row,
+              skipVbls: 10,
+              chunkVbls: CHUNK_VBLS,
+              count: 8,
+            });
+          }
           this._pumpBufferQueue();
         }
       }
@@ -12558,13 +13403,13 @@
   WebAudioDriver.prototype.setPaused = function (paused) {
       this.paused = !!paused;
       if (this.workletNode) {
+        this._wClockMs = 0;
         this.workletNode.port.postMessage({ type: 'pause', paused: this.paused });
       } else if (this.fallbackPlayer && this.ctx) {
-        if (this.paused) {
-          this._clearScheduledBuffers();
-        } else {
-          this._nextChunkTime = this.ctx.currentTime + 0.05;
-          this._pumpBufferQueue();
+        if (!this.paused) {
+          this._anchorPerfMs = perfNowMs();
+          this._lastRawCtxTime = this.ctx.currentTime;
+          this._anchorCtxTime = this.ctx.currentTime;
         }
       }
       if (this.ctx) {
@@ -12600,6 +13445,14 @@
       if (this.workletNode) {
         this.workletNode.disconnect();
         this.workletNode = null;
+      }
+      if (this._worker) {
+        try { this._worker.terminate(); } catch (_) {}
+        this._worker = null;
+      }
+      if (this._workerBlobUrl) {
+        URL.revokeObjectURL(this._workerBlobUrl);
+        this._workerBlobUrl = null;
       }
       if (this._blobUrl) {
         URL.revokeObjectURL(this._blobUrl);
@@ -12858,13 +13711,122 @@
 
     var renderW = CANVAS_W;
     var renderH = CANVAS_H;
-    canvas.width = renderW;
-    canvas.height = renderH;
-    var ctx2d = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
-    var imgData = ctx2d.createImageData(renderW, renderH);
-    var fb32 = new Uint32Array(imgData.data.buffer);
+    var backingW = CANVAS_W;
+    var fb32 = new Uint32Array(renderW * renderH);
+    var fb8 = new Uint8Array(fb32.buffer);
     fb32.fill(BLACK_PIXEL);
-    ctx2d.putImageData(imgData, 0, 0);
+
+    var gl = null;
+    var glProg = null;
+    var glTex = null;
+    var glVbo = null;
+    var glTexW = 0;
+    var glTexH = 0;
+    var glReady = false;
+    var ctx2d = null;
+    var imgData = null;
+
+    function setupGlResources() {
+      if (!gl) return false;
+      try {
+        var vsSrc =
+          'attribute vec2 a_pos;' +
+          'varying vec2 v_uv;' +
+          'void main() {' +
+          '  v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);' +
+          '  gl_Position = vec4(a_pos, 0.0, 1.0);' +
+          '}';
+        var fsSrc =
+          'precision mediump float;' +
+          'uniform sampler2D u_tex;' +
+          'varying vec2 v_uv;' +
+          'void main() {' +
+          '  gl_FragColor = texture2D(u_tex, v_uv);' +
+          '}';
+        function compileShader(type, src) {
+          var sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+            gl.deleteShader(sh);
+            return null;
+          }
+          return sh;
+        }
+        var vs = compileShader(gl.VERTEX_SHADER, vsSrc);
+        var fs = compileShader(gl.FRAGMENT_SHADER, fsSrc);
+        if (!vs || !fs) return false;
+        var prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+
+        var vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        var loc = gl.getAttribLocation(prog, 'a_pos');
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+        var tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+        gl.useProgram(prog);
+        gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+
+        glProg = prog;
+        glTex = tex;
+        glVbo = vbo;
+        glTexW = 0;
+        glTexH = 0;
+        glReady = true;
+        return true;
+      } catch (_) {
+        glReady = false;
+        return false;
+      }
+    }
+
+    canvas.width = backingW;
+    canvas.height = renderH;
+    try {
+      var glOpts = {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: true,
+      };
+      gl = canvas.getContext('webgl', glOpts) || canvas.getContext('experimental-webgl', glOpts);
+    } catch (_) {
+      gl = null;
+    }
+    if (gl && !setupGlResources()) {
+      gl = null;
+    }
+    if (gl) {
+      canvas.addEventListener('webglcontextlost', function (ev) {
+        ev.preventDefault();
+        glReady = false;
+      });
+      canvas.addEventListener('webglcontextrestored', function () {
+        setupGlResources();
+      });
+    } else {
+      ctx2d = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
+      imgData = ctx2d.createImageData(renderW, renderH);
+      fb32 = new Uint32Array(imgData.data.buffer);
+      fb8 = new Uint8Array(fb32.buffer);
+      fb32.fill(BLACK_PIXEL);
+      ctx2d.putImageData(imgData, 0, 0);
+    }
 
     // Authentic AGA Lisa-style GPU hardware-sprite layer (`128×32` HIRES overlay):
     // engaged automatically when low-end CPUs drop the playfield to `320×256` LoRes
@@ -12887,20 +13849,38 @@
     var sprLastStageW = 0;
     var hwSpriteActive = false;
 
-    function setRenderWidth(newW) {
+    function setRenderWidth(newW, newBackingW) {
+      var wantBacking = newBackingW || newW;
+      if (gl) {
+        if (canvas.width !== wantBacking || canvas.height !== renderH) {
+          backingW = wantBacking;
+          canvas.width = backingW;
+          canvas.height = renderH;
+          gl.viewport(0, 0, backingW, renderH);
+        }
+        if (renderW !== newW) {
+          renderW = newW;
+          fb32 = new Uint32Array(renderW * renderH);
+          fb8 = new Uint8Array(fb32.buffer);
+          fb32.fill(BLACK_PIXEL);
+        }
+        return;
+      }
       if (renderW === newW) return;
       renderW = newW;
+      backingW = newW;
       canvas.width = renderW;
       canvas.height = renderH;
       imgData = ctx2d.createImageData(renderW, renderH);
       fb32 = new Uint32Array(imgData.data.buffer);
+      fb8 = new Uint8Array(fb32.buffer);
       fb32.fill(BLACK_PIXEL);
     }
 
     var iosMirrorCanvas = null;
     var iosMirrorCtx = null;
 
-    function applyAspectMode(useWide, targetHiresW, targetAr) {
+    function applyAspectMode(useWide, targetHiresW, targetAr, wantHiresStage) {
       widescreen = !!useWide;
       if (targetHiresW && targetHiresW >= 656) {
         wideHiresW = targetHiresW;
@@ -12912,10 +13892,10 @@
         if (widescreen) stage.classList.add('n7-wide');
         else stage.classList.remove('n7-wide');
       }
-      var targetW = widescreen
-        ? (lowResMode ? (wideHiresW >>> 1) : wideHiresW)
-        : (lowResMode ? (CANVAS_W >>> 1) : CANVAS_W);
-      setRenderWidth(targetW);
+      var useHires = !lowResMode && (wantHiresStage !== undefined ? !!wantHiresStage : true);
+      var fullW = widescreen ? wideHiresW : CANVAS_W;
+      var targetW = useHires ? fullW : (fullW >>> 1);
+      setRenderWidth(targetW, fullW);
       if (iosMirrorCanvas) {
         var mw = widescreen ? wideHiresW : CANVAS_W;
         var mh = 480;
@@ -12948,6 +13928,17 @@
     var baseUrl = options.assetsBaseUrl || '../assets/';
     return loadAllAssets(baseUrl).then(function (assets) {
       var engine = new DemoEngine(assets);
+      if (gl && sprCanvas && sprFb32) {
+        hwSpriteActive = true;
+        engine.setHardwareSpriteMode(true);
+      }
+      function syncRenderWidthForStage() {
+        var fullW = widescreen ? wideHiresW : CANVAS_W;
+        var useHires = !lowResMode && engine.isHiresStage();
+        var wantW = useHires ? fullW : (fullW >>> 1);
+        setRenderWidth(wantW, fullW);
+      }
+      syncRenderWidthForStage();
       var vblQueue = [];
       var audio = new WebAudioDriver(assets['nexus7.mod'], function (sw) {
         vblQueue.push(sw);
@@ -12990,8 +13981,8 @@
 
       var initSpec = computeDisplayWideSpec();
       if (initSpec) {
-        applyAspectMode(true, initSpec.hiresW, initSpec.ar);
-        engine.setWideWidth(wideHiresW >>> 1);
+        engine.setWideWidth(initSpec.hiresW >>> 1);
+        applyAspectMode(true, initSpec.hiresW, initSpec.ar, engine.isHiresStage());
       }
 
       var userToggledAspect = false;
@@ -13003,12 +13994,12 @@
         }
         if (!widescreen && userToggledAspect) return;
         if (!widescreen || spec.hiresW !== wideHiresW || Math.abs(spec.ar - wideAr) > 0.02) {
-          applyAspectMode(true, spec.hiresW, spec.ar);
-          engine.setWideWidth(wideHiresW >>> 1);
+          engine.setWideWidth(spec.hiresW >>> 1);
+          applyAspectMode(true, spec.hiresW, spec.ar, engine.isHiresStage());
           if (started) {
             engine.render(fb32, renderW, renderH);
             presentFrame();
-            updateHardwareSprite();
+            updateHardwareSprite(0);
           }
           if (hudVisible) updateHud();
         } else {
@@ -13053,10 +14044,32 @@
       }
 
       function presentFrame() {
-        ctx2d.putImageData(imgData, 0, 0);
+        if (gl && glReady) {
+          gl.bindTexture(gl.TEXTURE_2D, glTex);
+          if (glTexW !== renderW || glTexH !== renderH) {
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, renderW, renderH, 0, gl.RGBA, gl.UNSIGNED_BYTE, fb8);
+            glTexW = renderW;
+            glTexH = renderH;
+          } else {
+            gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, renderW, renderH, gl.RGBA, gl.UNSIGNED_BYTE, fb8);
+          }
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        } else if (ctx2d && imgData) {
+          ctx2d.putImageData(imgData, 0, 0);
+        }
         if (iosMirrorCtx && iosMirrorCanvas) {
           iosMirrorCtx.imageSmoothingEnabled = false;
           iosMirrorCtx.drawImage(canvas, 0, 0, iosMirrorCanvas.width, iosMirrorCanvas.height);
+          if (hwSpriteActive && sprShowing && sprCanvas && sprLastHx > -99999) {
+            var baseW = widescreen ? wideHiresW : CANVAS_W;
+            iosMirrorCtx.drawImage(
+              sprCanvas,
+              (sprLastHx * iosMirrorCanvas.width) / baseW,
+              (sprLastY * iosMirrorCanvas.height) / CANVAS_H,
+              (128 * iosMirrorCanvas.width) / baseW,
+              (32 * iosMirrorCanvas.height) / CANVAS_H
+            );
+          }
         }
       }
 
@@ -13107,10 +14120,12 @@
       var tvWakeHttpUrl = options.wakeVideoUrl || (SCRIPT_DIR ? (SCRIPT_DIR + 'wake.mp4') : 'wake.mp4');
       var prevLoopStage = '';
       var endWakeDisabled = false;
-      var endScreensaverTriggered = false;
+      var endInScreensaver = false;
+      var endAlternateYear = false;
       var endStageEnteredMs = 0;
       var endPrevRafMs = 0;
       var endThrottledFrames = 0;
+      var endNormalFrames = 0;
       var endLastUserActivityMs = nowMs();
 
       /**
@@ -13150,12 +14165,14 @@
               var parsed = JSON.parse(msg);
               if (parsed && parsed.state === 'Active') {
                 if (endWakeDisabled) {
-                  activateEndYearEasterEgg();
+                  toggleEndYearOnScreensaverStart();
                 }
                 b.call(
                   'luna://com.webos.service.tvpower/power/responseScreenSaverRequest',
                   JSON.stringify({ clientName: 'nexus7', ack: !!endWakeDisabled, timestamp: parsed.timestamp })
                 );
+              } else if (parsed && parsed.state) {
+                onEndScreensaverExit();
               }
             } catch (_) {}
           };
@@ -13294,14 +14311,28 @@
         wakeLock = null;
       }
 
-      function activateEndYearEasterEgg() {
-        if (!endWakeDisabled || endScreensaverTriggered) return;
+      function toggleEndYearOnScreensaverStart() {
+        if (!endWakeDisabled || endInScreensaver) return;
         if (engine.prevStage !== 'part14_end') return;
-        endScreensaverTriggered = true;
-        var yr = (typeof Date !== 'undefined') ? new Date().getFullYear() : 2026;
+        endInScreensaver = true;
+        endNormalFrames = 0;
+        endAlternateYear = !endAlternateYear;
+        var yr = endAlternateYear
+          ? ((typeof Date !== 'undefined') ? new Date().getFullYear() : 2026)
+          : 1994;
         engine.setEndScreenEasterEggYear(yr);
         engine.render(fb32, renderW, renderH);
         presentFrame();
+      }
+
+      function onEndScreensaverExit() {
+        if (!endInScreensaver) return;
+        endInScreensaver = false;
+        endThrottledFrames = 0;
+        endNormalFrames = 0;
+        var t = nowMs();
+        endStageEnteredMs = t;
+        endLastUserActivityMs = t;
       }
 
       function syncStageWakePolicy(forceStageReset) {
@@ -13310,20 +14341,24 @@
         prevLoopStage = st;
         if (st === 'part14_end') {
           // End screen reached: release screensaver preventors so the TV OLED screensaver
-          // can start normally (and silently trigger the Roman-year easter egg!).
+          // can start normally and silently toggle between MCMXCIV and current Roman year!
           endWakeDisabled = true;
-          endScreensaverTriggered = false;
+          endInScreensaver = false;
+          endAlternateYear = false;
           endStageEnteredMs = nowMs();
           endPrevRafMs = endStageEnteredMs;
           endThrottledFrames = 0;
+          endNormalFrames = 0;
           releaseWakeLock();
           setTvWakePaused(true);
           teardownTvWakeVideo();
         } else {
           var wasDisabled = endWakeDisabled;
           endWakeDisabled = false;
-          endScreensaverTriggered = false;
+          endInScreensaver = false;
+          endAlternateYear = false;
           endThrottledFrames = 0;
+          endNormalFrames = 0;
           if (wasDisabled && (starting || started) && !engine.paused) {
             requestWakeLock();
           }
@@ -13350,23 +14385,30 @@
 
       document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'hidden') {
-          if (endWakeDisabled && !endScreensaverTriggered && (nowMs() - endStageEnteredMs) >= 4000) {
-            activateEndYearEasterEgg();
+          if (endWakeDisabled && !endInScreensaver && (nowMs() - endStageEnteredMs) >= 4000) {
+            toggleEndYearOnScreensaverStart();
           }
-        } else if (document.visibilityState === 'visible' && (starting || started) && !engine.paused && !endWakeDisabled) {
-          requestWakeLock();
+        } else if (document.visibilityState === 'visible') {
+          onEndScreensaverExit();
+          if ((starting || started) && !engine.paused && !endWakeDisabled) {
+            requestWakeLock();
+          }
         }
+      });
+
+      window.addEventListener('focus', function () {
+        onEndScreensaverExit();
       });
 
       window.addEventListener('blur', function () {
         var tNow = nowMs();
         if (
           endWakeDisabled &&
-          !endScreensaverTriggered &&
+          !endInScreensaver &&
           (tNow - endStageEnteredMs) >= 12000 &&
           (tNow - endLastUserActivityMs) >= 12000
         ) {
-          activateEndYearEasterEgg();
+          toggleEndYearOnScreensaverStart();
         }
       });
 
@@ -13390,10 +14432,12 @@
 
       window.addEventListener('mousemove', function () {
         endLastUserActivityMs = nowMs();
+        onEndScreensaverExit();
         if (starting || started) showCursorBriefly();
       });
       window.addEventListener('mousedown', function () {
         endLastUserActivityMs = nowMs();
+        onEndScreensaverExit();
         if ((starting || started) && !hudVisible) hideCursorNow();
       });
 
@@ -13440,16 +14484,17 @@
         userToggledAspect = true;
         if (!widescreen) {
           var spec = computeDisplayWideSpec();
-          applyAspectMode(true, spec ? spec.hiresW : CANVAS_WIDE_W, spec ? spec.ar : (16 / 9));
-          engine.setWideWidth(wideHiresW >>> 1);
+          var wideHi = spec ? spec.hiresW : CANVAS_WIDE_W;
+          engine.setWideWidth(wideHi >>> 1);
+          applyAspectMode(true, wideHi, spec ? spec.ar : (16 / 9), engine.isHiresStage());
         } else {
-          applyAspectMode(false);
           engine.setWideWidth(0);
+          applyAspectMode(false, undefined, undefined, engine.isHiresStage());
         }
         if (started) {
           engine.render(fb32, renderW, renderH);
           presentFrame();
-          updateHardwareSprite();
+          updateHardwareSprite(0);
         } else {
           fb32.fill(BLACK_PIXEL);
           presentFrame();
@@ -13462,8 +14507,10 @@
         var target = engine.jumpToStage(id);
         if (started) audio.seek(target.pos, target.row);
         syncStageWakePolicy(true);
+        syncRenderWidthForStage();
         engine.render(fb32, renderW, renderH);
         presentFrame();
+        updateHardwareSprite(0);
         updateHud();
       }
 
@@ -13517,29 +14564,39 @@
         if (!started || engine.paused) return;
 
         syncStageWakePolicy(false);
-        if (endWakeDisabled && !endScreensaverTriggered) {
+        if (endWakeDisabled) {
           var rNow = nowMs();
           var rGap = endPrevRafMs ? (rNow - endPrevRafMs) : 0;
           endPrevRafMs = rNow;
-          if ((rNow - endStageEnteredMs) >= 8000) {
-            if (rGap >= 700) {
-              endThrottledFrames++;
-              if (endThrottledFrames >= 3 || rGap >= 4000) {
-                activateEndYearEasterEgg();
+          if (!endInScreensaver) {
+            if ((rNow - endStageEnteredMs) >= 8000) {
+              if (rGap >= 700) {
+                endThrottledFrames++;
+                if (endThrottledFrames >= 3 || rGap >= 4000) {
+                  toggleEndYearOnScreensaverStart();
+                }
+              } else {
+                endThrottledFrames = 0;
+                if ((rNow - Math.max(endStageEnteredMs, endLastUserActivityMs)) >= 135000) {
+                  toggleEndYearOnScreensaverStart();
+                }
+              }
+            }
+          } else {
+            // Recover once screensaver stops throttling rAF (so the next screensaver toggles back!)
+            if (rGap > 0 && rGap < 250 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+              endNormalFrames++;
+              if (endNormalFrames >= 5) {
+                onEndScreensaverExit();
               }
             } else {
-              endThrottledFrames = 0;
-              if ((rNow - Math.max(endStageEnteredMs, endLastUserActivityMs)) >= 135000) {
-                activateEndYearEasterEgg();
-              }
+              endNormalFrames = 0;
             }
           }
         }
 
-        // Flush hardware-clock-locked VBLs when running on AudioBuffer fallback
+        // Flush hardware-clock-locked VBLs via PLL-smoothed AudioContext clock
         audio.pollVbls();
-
-        if (vblQueue.length === 0) return;
 
         if (vblQueue.length > 12) {
           vblQueue.splice(0, vblQueue.length - 4);
@@ -13550,10 +14607,25 @@
         }
         vblQueue.length = 0;
 
+        var interp = engine.isInterpolatedStage();
+        var spriteSmooth = hwSpriteActive &&
+          (engine.prevStage === 'part9_warper' || engine.prevStage === 'part12_plasma');
+        var rawAlpha = typeof audio.getVblAlpha === 'function' ? audio.getVblAlpha() : 0;
+
+        if (steps === 0 && !interp) {
+          if (spriteSmooth) {
+            updateHardwareSprite(rawAlpha > 0.0001 ? rawAlpha : 0.0001);
+          }
+          return;
+        }
+
+        syncRenderWidthForStage();
+        var alpha = interp ? (rawAlpha > 0.0001 ? rawAlpha : 0.0001) : 0;
+
         var r0 = nowMs();
-        engine.render(fb32, renderW, renderH);
+        engine.render(fb32, renderW, renderH, alpha);
         presentFrame();
-        updateHardwareSprite();
+        updateHardwareSprite((alpha > 0 || spriteSmooth) ? (rawAlpha > 0.0001 ? rawAlpha : 0.0001) : 0);
         var rMs = nowMs() - r0;
 
         // Adaptive low-CPU guard (never triggers on modern devices or fast 4-core TVs):
@@ -13563,7 +14635,7 @@
           slowFrames++;
           if (slowFrames >= 8) {
             lowResMode = true;
-            applyAspectMode(widescreen);
+            applyAspectMode(widescreen, undefined, undefined, false);
             if (sprCanvas && sprFb32) {
               hwSpriteActive = true;
               engine.setHardwareSpriteMode(true);
@@ -13574,12 +14646,12 @@
           slowFrames = 0;
         }
 
-        if (hudVisible) updateHud();
+        if (hudVisible && steps > 0) updateHud();
       }
 
-      function updateHardwareSprite() {
+      function updateHardwareSprite(alpha) {
         if (!hwSpriteActive || !sprCanvas || !sprFb32) return;
-        var sp = engine.getHardwareSprite();
+        var sp = engine.getHardwareSprite(alpha || 0);
         if (!sp) {
           if (sprShowing) {
             sprCanvas.style.display = 'none';
@@ -13644,8 +14716,10 @@
               audio.setPaused(false);
             }
             started = true;
+            syncRenderWidthForStage();
             engine.render(fb32, renderW, renderH);
             presentFrame();
+            updateHardwareSprite(0);
             if (hudVisible) updateHud();
             if (!rafId) rafId = _raf(renderLoop);
           }, waitMs);
@@ -13666,6 +14740,7 @@
       startBtn.addEventListener('click', function (e) { e.stopPropagation(); startDemo(); });
       document.addEventListener('touchend', function () {
         endLastUserActivityMs = nowMs();
+        onEndScreensaverExit();
         if (starting || started) {
           audio.unlock();
         }
@@ -13686,6 +14761,7 @@
 
       window.addEventListener('keydown', function (ev) {
         endLastUserActivityMs = nowMs();
+        onEndScreensaverExit();
         if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
         var code = ev.code || '';
         var kc = ev.keyCode || 0;
