@@ -14608,13 +14608,13 @@
     };
 
 
-  /** Returns true when the current stage needs HIRES (`640+` wide) playfield resolution. */
+  /** Returns true when the current stage has authentic Amiga HIRES (`640+` wide) detail. */
   DemoEngine.prototype.isHiresStage = function () {
       switch (this.prevStage) {
         case ActiveStage.PART1_INTRO:
+        case ActiveStage.PART2_GLITCH:
         case ActiveStage.PART2_VOXEL:
         case ActiveStage.PART6_CRACK:
-          return this.wideLoW > 320;
         case ActiveStage.PART8_VOID:
         case ActiveStage.PART10_FLASH:
         case ActiveStage.PART14_END:
@@ -16033,7 +16033,8 @@
     function setupPart13Gl() {
       if (!p13Canvas) return false;
       try {
-        var opts = { alpha: false, antialias: false, depth: true, stencil: true, preserveDrawingBuffer: false };
+        var p13Aa = !isSmartTvBrowser();
+        var opts = { alpha: false, antialias: p13Aa, depth: true, stencil: true, preserveDrawingBuffer: false };
         gl13 = p13Canvas.getContext('webgl', opts) || p13Canvas.getContext('experimental-webgl', opts);
         if (!gl13) return false;
         if (gl13.getParameter(gl13.DEPTH_BITS) < 16 || gl13.getParameter(gl13.STENCIL_BITS) < 1) {
@@ -17163,9 +17164,14 @@
         var sw = stage ? stage.clientWidth : (widescreen ? wideHiresW : CANVAS_W);
         var sh = stage ? stage.clientHeight : ((sw * 9) / 16);
         var rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
-        var dpr = sw >= 960 ? 1 : Math.min(1.5, rawDpr);
-        var wantW = Math.min(1920, Math.max(wideHiresW || 640, Math.round(sw * dpr)));
-        var wantH = Math.min(1080, Math.max(256, Math.round(sh * dpr)));
+        var tvMode = isSmartTvBrowser();
+        var dpr = (!tvMode && !lowResMode)
+          ? Math.min(2, rawDpr)
+          : (sw >= 960 ? 1 : Math.min(1.5, rawDpr));
+        var maxGlW = (!tvMode && !lowResMode) ? 2560 : 1920;
+        var maxGlH = (!tvMode && !lowResMode) ? 1600 : 1080;
+        var wantW = Math.min(maxGlW, Math.max(wideHiresW || 640, Math.round(sw * dpr)));
+        var wantH = Math.min(maxGlH, Math.max(256, Math.round(sh * dpr)));
         if (p13Canvas.width !== wantW || p13Canvas.height !== wantH) {
           p13W = wantW;
           p13H = wantH;
