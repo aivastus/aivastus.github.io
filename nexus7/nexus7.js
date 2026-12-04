@@ -2129,6 +2129,20 @@
       }
 
       this.wordLetters = [];
+      this.suppressText = false;
+      this._glyphSpritePix = null;
+      this._sprPosX = new Float64Array(12);
+      this._sprPosY = new Float64Array(12);
+      this._sprObj = {
+        wordIdx: 0,
+        count: 0,
+        opacity: 0,
+        moving: false,
+        letters: null,
+        posX: this._sprPosX,
+        posY: this._sprPosY,
+        glyphs: null,
+      };
       this._sampleW = 0;
       this._sampleSx = null;
       this._initCreditsScatter();
@@ -2302,7 +2316,7 @@
         }
       }
 
-      if (this.wordTick <= 0x80) {
+      if (this.wordTick <= 0x80 && !this.suppressText) {
         this._clearDirtyOverlay();
         var t = this.wordTick;
         var letters = this.wordLetters[this.wordIdx];
@@ -2351,24 +2365,27 @@
     };
 
 
+  Part01Intro.prototype._textAlphaAt = function (wt) {
+      if (wt <= 0) return 0;
+      if (wt <= 0x80) return this.fadeCurve[wt];
+      if (wt < 0xF2) return 128;
+      var drop = (wt - 0xF2) * 2;
+      var rem = drop < 128 ? 128 - drop : 0;
+      return this.fadeCurve[rem < 128 ? rem : 128];
+    };
+
+
   Part01Intro.prototype._updatePalettes = function () {
       var bgAlpha = this.fadeCurve[this.vblTick < 128 ? this.vblTick : 128];
       var pal = this.palette64;
       for (var bg = 0; bg < 16; bg++) {
         pal[bg] = blendRgbToAbgr(0x000000, this.bgTarget[bg], bgAlpha);
       }
+      if (this.suppressText) return;
 
       var textAlpha = 0;
       if (this.vblTick >= 0x190 && !this.creditsDone) {
-        if (this.wordTick <= 0x80) {
-          textAlpha = this.fadeCurve[this.wordTick];
-        } else if (this.wordTick < 0xF2) {
-          textAlpha = 128;
-        } else {
-          var drop = (this.wordTick - 0xF2) * 2;
-          var rem = drop < 128 ? 128 - drop : 0;
-          textAlpha = this.fadeCurve[rem < 128 ? rem : 128];
-        }
+        textAlpha = this._textAlphaAt(this.wordTick);
       }
 
       for (var fgI = 0; fgI < 3; fgI++) {
@@ -2378,6 +2395,94 @@
           pal[base + bg] = blendAbgrToRgb(pal[bg], fgCol, textAlpha);
         }
       }
+    };
+
+
+  /** Builds & caches 39 pre-colored `32×38` ABGR32 glyph bitmaps for GPU sprite rendering. */
+  Part01Intro.prototype.getGlyphSpritePixels = function () {
+      if (this._glyphSpritePix) return this._glyphSpritePix;
+      var c1 = this.fgTarget[0];
+      var c2 = this.fgTarget[1];
+      var c3 = this.fgTarget[2];
+      var colPal = new Uint32Array([
+        0,
+        packAbgr((c1 >>> 16) & 0xFF, (c1 >>> 8) & 0xFF, c1 & 0xFF),
+        packAbgr((c2 >>> 16) & 0xFF, (c2 >>> 8) & 0xFF, c2 & 0xFF),
+        packAbgr((c3 >>> 16) & 0xFF, (c3 >>> 8) & 0xFF, c3 & 0xFF),
+      ]);
+      var p0Arr = this.glyphP0;
+      var p1Arr = this.glyphP1;
+      var out = new Array(39);
+      for (var gi = 0; gi < 39; gi++) {
+        var pix = new Uint32Array(32 * FONT_H);
+        var gBase = gi * FONT_H;
+        for (var gy = 0; gy < FONT_H; gy++) {
+          var p0 = p0Arr[gBase + gy];
+          var p1 = p1Arr[gBase + gy];
+          if ((p0 | p1) === 0) continue;
+          var rowOff = gy * 32;
+          for (var gx = 0; gx < 32; gx++) {
+            var sh = 31 - gx;
+            var v = ((p0 >>> sh) & 1) | (((p1 >>> sh) & 1) << 1);
+            if (v !== 0) pix[rowOff + gx] = colPal[v];
+          }
+        }
+        out[gi] = pix;
+      }
+      this._glyphSpritePix = out;
+      return out;
+    };
+
+
+  /** Returns active background cache key `(bgAlpha << 4) | slot` for skipping duplicate uploads. */
+  Part01Intro.prototype.getBgStateKey = function () {
+      var slot = (this.vblTick >>> 1) & 15;
+      var bgAlpha = this.fadeCurve[this.vblTick < 128 ? this.vblTick : 128];
+      return (bgAlpha << 4) | slot;
+    };
+
+
+  /**
+   * Returns 60/120 Hz interpolated letter sprites & group opacity for GPU overlay,
+   * or `null` when credits are inactive.
+   * @param {number} [alpha=0]
+   */
+  Part01Intro.prototype.getTextSprites = function (alpha = 0) {
+      if (this.vblTick < 0x190 || this.creditsDone || this.wordTick === 0) return null;
+      var wt = this.wordTick;
+      var prevWt = wt <= 1 ? 0 : wt - 1;
+      var a0 = this._textAlphaAt(prevWt);
+      var a1 = this._textAlphaAt(wt);
+      var opacity = (a0 + (a1 - a0) * alpha) / 128;
+      if (opacity <= 0.001) return null;
+
+      var letters = this.wordLetters[this.wordIdx];
+      var count = letters.length;
+      var pxArr = this._sprPosX;
+      var pyArr = this._sprPosY;
+      var moving = wt <= 0x80;
+      if (moving) {
+        var tSmooth = prevWt + alpha;
+        for (var i = 0; i < count; i++) {
+          var la = letters[i];
+          pxArr[i] = la.startX + ((la.targetX - la.startX) * tSmooth) / 128;
+          pyArr[i] = la.startY + ((la.targetY - la.startY) * tSmooth) / 128;
+        }
+      } else {
+        for (var i = 0; i < count; i++) {
+          var la = letters[i];
+          pxArr[i] = la.targetX;
+          pyArr[i] = la.targetY;
+        }
+      }
+      var obj = this._sprObj;
+      obj.wordIdx = this.wordIdx;
+      obj.count = count;
+      obj.opacity = opacity > 1 ? 1 : opacity;
+      obj.moving = moving;
+      obj.letters = letters;
+      obj.glyphs = this.getGlyphSpritePixels();
+      return obj;
     };
 
 
@@ -2467,13 +2572,17 @@
         return false;
       }
       if (scratchFb) {
+        var prevSuppress = this.suppressText;
+        this.suppressText = false;
         this.vblTick = 0x190;
         for (var i = 0; i < 6; i++) {
           this._stepCredits();
           this._updatePalettes();
           this.render(scratchFb, width, height);
         }
+        this.suppressText = prevSuppress;
       }
+      this.getGlyphSpritePixels();
       this.reset();
       return true;
     };
@@ -2515,7 +2624,9 @@
       var resampBuf = this._getResampledSlot(slot, dstW);
       var pal = this.palette64;
       var overlay = this.textOverlay;
-      var hasText = this.textDirtyMinY <= this.textDirtyMaxY && this.textDirtyMinX <= this.textDirtyMaxX;
+      var hasText = !this.suppressText &&
+        this.textDirtyMinY <= this.textDirtyMaxY &&
+        this.textDirtyMinX <= this.textDirtyMaxX;
       var txtMinY = this.textDirtyMinY;
       var txtMaxY = this.textDirtyMaxY;
       var sampleSx = this._sampleSx;
@@ -13328,7 +13439,9 @@
 
 
   /** Enables/disables GPU hardware-sprite separation for HIRES labels in LoRes mode. */
+  /** Enables GPU hardware sprite overlay mode for Part 01, Part 09, and Part 12. */
   DemoEngine.prototype.setHardwareSpriteMode = function (enabled) {
+      this.part1.suppressText = !!enabled;
       this.part9.suppressSprite = !!enabled;
       this.part12.suppressSprite = !!enabled;
     };
@@ -13423,6 +13536,9 @@
   /** Returns true when the current stage has continuous 60/120 Hz sub-VBL motion. */
   DemoEngine.prototype.isInterpolatedStage = function () {
       switch (this.prevStage) {
+        case ActiveStage.PART1_INTRO:
+          return this.part1.suppressText && this.part1.vblTick >= 0x190 && !this.part1.creditsDone &&
+            (this.part1.wordTick <= 0x80 || this.part1.wordTick >= 0xF2);
         case ActiveStage.PART2_VOXEL:
           return this.part2.hasPrevVoxel && !this.part2.flashWhite;
         case ActiveStage.PART4_SPHERE:
@@ -13480,6 +13596,13 @@
   DemoEngine.prototype.getHardwareSprite = function (alpha = 0) {
       if (this.prevStage === ActiveStage.PART9_WARPER) return this.part9.getHardwareSprite(alpha);
       if (this.prevStage === ActiveStage.PART12_PLASMA) return this.part12.getHardwareSprite(alpha);
+      return null;
+    };
+
+
+  /** Returns active Part 01 GPU glyph sprite descriptor for hardware text compositing. */
+  DemoEngine.prototype.getPart1Sprites = function (alpha = 0) {
+      if (this.prevStage === ActiveStage.PART1_INTRO) return this.part1.getTextSprites(alpha);
       return null;
     };
     return { ActiveStage: ActiveStage, STAGE_MENU: STAGE_MENU, DemoEngine: DemoEngine };
@@ -14166,6 +14289,12 @@
     '  display: none; pointer-events: none; z-index: 5; image-rendering: -webkit-optimize-contrast;',
     '  image-rendering: crisp-edges; image-rendering: pixelated;',
     '  -webkit-backface-visibility: hidden; backface-visibility: hidden; }',
+    '#nexus7-part1-sprites { position: absolute; left: 0; top: 23.4375%; width: 100%; height: 53.125%;',
+    '  display: none; overflow: hidden; pointer-events: none; z-index: 5; }',
+    '.nexus7-p1-glyph { position: absolute; left: 0; top: 0; width: 4.545455%; height: 27.941176%;',
+    '  display: none; pointer-events: none; image-rendering: -webkit-optimize-contrast;',
+    '  image-rendering: crisp-edges; image-rendering: pixelated;',
+    '  -webkit-backface-visibility: hidden; backface-visibility: hidden; }',
     '#nexus7-canvas { width: 100%; height: 100%; display: block; background: #000;',
     '  image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;',
     '  image-rendering: pixelated; }',
@@ -14474,6 +14603,44 @@
     var sprLastStageW = 0;
     var hwSpriteActive = false;
 
+    // Part 01 opening-credits GPU hardware-sprite layer (up to 12 32×38 glyphs inside 704×136 strip)
+    var P1_MAX_GLYPHS = 12;
+    var p1Wrap = stage ? document.getElementById('nexus7-part1-sprites') : null;
+    if (!p1Wrap && stage) {
+      p1Wrap = document.createElement('div');
+      p1Wrap.id = 'nexus7-part1-sprites';
+      stage.appendChild(p1Wrap);
+    }
+    var p1GlyphEls = [];
+    var p1GlyphCtx = [];
+    var p1GlyphImg = [];
+    var p1GlyphFb = [];
+    if (p1Wrap) {
+      for (var pg = 0; pg < P1_MAX_GLYPHS; pg++) {
+        var gc = document.createElement('canvas');
+        gc.className = 'nexus7-p1-glyph';
+        gc.width = 32;
+        gc.height = 38;
+        var gctx = gc.getContext('2d');
+        var gimg = gctx ? gctx.createImageData(32, 38) : null;
+        p1Wrap.appendChild(gc);
+        p1GlyphEls.push(gc);
+        p1GlyphCtx.push(gctx);
+        p1GlyphImg.push(gimg);
+        p1GlyphFb.push(gimg ? new Uint32Array(gimg.data.buffer) : null);
+      }
+    }
+    var p1LoadedWord = -1;
+    var p1Showing = false;
+    var p1LastCount = 0;
+    var p1LastOpacity = '';
+    var p1LastOpacityNum = 1;
+    var p1LastSw = 0;
+    var p1LastSh = 0;
+    var p1NeedReposition = false;
+    var p1LastBgKey = -1;
+    var p1LastBgW = 0;
+
     function setRenderWidth(newW, newBackingW) {
       var wantBacking = newBackingW || newW;
       if (gl) {
@@ -14725,6 +14892,28 @@
               (128 * iosMirrorCanvas.width) / baseW,
               (32 * iosMirrorCanvas.height) / CANVAS_H
             );
+          }
+          if (hwSpriteActive && p1Showing && p1LastCount > 0 && typeof engine.getPart1Sprites === 'function') {
+            var msp1 = engine.getPart1Sprites(0);
+            if (msp1) {
+              var mw = iosMirrorCanvas.width;
+              var mh = iosMirrorCanvas.height;
+              var mBandY = (60 * mh) / 256;
+              var mBandH = (136 * mh) / 256;
+              var mPrevAlpha = iosMirrorCtx.globalAlpha;
+              iosMirrorCtx.globalAlpha = msp1.opacity;
+              for (var mi = 0; mi < msp1.count; mi++) {
+                if (!p1GlyphEls[mi]) continue;
+                iosMirrorCtx.drawImage(
+                  p1GlyphEls[mi],
+                  (msp1.posX[mi] * mw) / 704,
+                  mBandY + (msp1.posY[mi] * mBandH) / 136,
+                  (32 * mw) / 704,
+                  (38 * mBandH) / 136
+                );
+              }
+              iosMirrorCtx.globalAlpha = mPrevAlpha;
+            }
           }
         }
       }
@@ -15154,6 +15343,8 @@
           applyAspectMode(false, undefined, undefined, engine.isHiresStage());
         }
         if (started) {
+          p1LastBgKey = -1;
+          p1NeedReposition = true;
           engine.render(fb32, renderW, renderH);
           presentFrame();
           updateHardwareSprite(0);
@@ -15166,6 +15357,8 @@
 
       function jumpToStageId(id) {
         vblQueue.length = 0;
+        p1LastBgKey = -1;
+        p1LoadedWord = -1;
         var target = engine.jumpToStage(id);
         if (started) audio.seek(target.pos, target.row);
         syncStageWakePolicy(true);
@@ -15298,11 +15491,13 @@
         vblQueue.length = 0;
 
         var interp = engine.isInterpolatedStage();
+        var part1Gpu = hwSpriteActive && engine.prevStage === 'part1_intro' &&
+          engine.part1 && engine.part1.suppressText;
         var spriteSmooth = hwSpriteActive &&
-          (engine.prevStage === 'part9_warper' || engine.prevStage === 'part12_plasma');
+          (engine.prevStage === 'part9_warper' || engine.prevStage === 'part12_plasma' || part1Gpu);
         var rawAlpha = typeof audio.getVblAlpha === 'function' ? audio.getVblAlpha() : 0;
 
-        if (steps === 0 && !interp) {
+        if (steps === 0 && (!interp || part1Gpu)) {
           presentExistingFrame();
           if (spriteSmooth) {
             updateHardwareSprite(rawAlpha > 0.0001 ? rawAlpha : 0.0001);
@@ -15312,6 +15507,20 @@
 
         syncRenderWidthForStage();
         var alpha = interp ? (rawAlpha > 0.0001 ? rawAlpha : 0.0001) : 0;
+
+        if (part1Gpu && gl && glReady && glTexW === renderW) {
+          var curP1Key = engine.part1.getBgStateKey();
+          if (curP1Key === p1LastBgKey && renderW === p1LastBgW) {
+            presentExistingFrame();
+            updateHardwareSprite(spriteSmooth ? (rawAlpha > 0.0001 ? rawAlpha : 0.0001) : 0);
+            if (hudVisible && steps > 0) updateHud();
+            return;
+          }
+          p1LastBgKey = curP1Key;
+          p1LastBgW = renderW;
+        } else {
+          p1LastBgKey = -1;
+        }
 
         var r0 = nowMs();
         engine.render(fb32, renderW, renderH, alpha);
@@ -15340,7 +15549,64 @@
         if (hudVisible && steps > 0) updateHud();
       }
 
+      function updatePart1Sprites(alpha) {
+        if (!p1Wrap) return;
+        var sp1 = (hwSpriteActive && typeof engine.getPart1Sprites === 'function')
+          ? engine.getPart1Sprites(alpha || 0)
+          : null;
+        if (!sp1) {
+          if (p1Showing) {
+            p1Wrap.style.display = 'none';
+            p1Showing = false;
+            p1LastOpacity = '';
+          }
+          return;
+        }
+        var sw1 = stage ? stage.clientWidth : (widescreen ? wideHiresW : CANVAS_W);
+        var sh1 = stage ? stage.clientHeight : ((sw1 * 9) / 16);
+        var clipH = (sh1 * 136) / 256;
+        if (sp1.wordIdx !== p1LoadedWord) {
+          p1LoadedWord = sp1.wordIdx;
+          p1NeedReposition = true;
+          var gLen = sp1.count;
+          for (var gi = 0; gi < P1_MAX_GLYPHS; gi++) {
+            if (gi < gLen) {
+              if (p1GlyphCtx[gi] && p1GlyphImg[gi] && p1GlyphFb[gi]) {
+                p1GlyphFb[gi].set(sp1.glyphs[sp1.letters[gi].glyphIdx]);
+                p1GlyphCtx[gi].putImageData(p1GlyphImg[gi], 0, 0);
+              }
+              p1GlyphEls[gi].style.display = 'block';
+            } else if (gi < p1LastCount) {
+              p1GlyphEls[gi].style.display = 'none';
+            }
+          }
+          p1LastCount = gLen;
+        }
+        if (!p1Showing) {
+          p1Wrap.style.display = 'block';
+          p1Showing = true;
+        }
+        var opStr = sp1.opacity >= 0.996 ? '1' : sp1.opacity.toFixed(3);
+        if (opStr !== p1LastOpacity) {
+          p1LastOpacity = opStr;
+          p1Wrap.style.opacity = opStr;
+        }
+        if (sp1.moving || p1NeedReposition || sw1 !== p1LastSw || sh1 !== p1LastSh) {
+          p1LastSw = sw1;
+          p1LastSh = sh1;
+          p1NeedReposition = false;
+          for (var li = 0; li < sp1.count; li++) {
+            var lx = ((sp1.posX[li] * sw1) / 704).toFixed(2);
+            var ly = ((sp1.posY[li] * clipH) / 136).toFixed(2);
+            var gtf = 'translate3d(' + lx + 'px,' + ly + 'px,0)';
+            p1GlyphEls[li].style.webkitTransform = gtf;
+            p1GlyphEls[li].style.transform = gtf;
+          }
+        }
+      }
+
       function updateHardwareSprite(alpha) {
+        updatePart1Sprites(alpha);
         if (!hwSpriteActive || !sprCanvas || !sprFb32) return;
         var sp = engine.getHardwareSprite(alpha || 0);
         if (!sp) {
