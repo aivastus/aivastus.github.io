@@ -11369,6 +11369,9 @@
       fb32.fill(BLACK_PIXEL);
     }
 
+    var iosMirrorCanvas = null;
+    var iosMirrorCtx = null;
+
     function applyAspectMode(useWide) {
       widescreen = !!useWide;
       if (stage) {
@@ -11379,6 +11382,19 @@
         ? (lowResMode ? (CANVAS_WIDE_W >> 1) : CANVAS_WIDE_W)
         : (lowResMode ? (CANVAS_W >> 1) : CANVAS_W);
       setRenderWidth(targetW);
+      if (iosMirrorCanvas) {
+        var mw = widescreen ? CANVAS_WIDE_W : CANVAS_W;
+        var mh = widescreen ? 476 : 480;
+        if (iosMirrorCanvas.width !== mw || iosMirrorCanvas.height !== mh) {
+          iosMirrorCanvas.width = mw;
+          iosMirrorCanvas.height = mh;
+          if (iosMirrorCtx) {
+            iosMirrorCtx.imageSmoothingEnabled = false;
+            iosMirrorCtx.fillStyle = '#000';
+            iosMirrorCtx.fillRect(0, 0, mw, mh);
+          }
+        }
+      }
       if (sprCanvas) {
         sprCanvas.style.width = widescreen ? ((128 * 100 / CANVAS_WIDE_W).toFixed(4) + '%') : '20%';
         sprLastHx = -99999;
@@ -11406,24 +11422,42 @@
       startBtn.disabled = false;
 
       var reqFsFn = root.requestFullscreen || root.webkitRequestFullscreen || null;
+      var hasIosVideoFs = !reqFsFn && typeof HTMLVideoElement !== 'undefined' &&
+        typeof HTMLVideoElement.prototype.webkitEnterFullscreen === 'function' &&
+        typeof canvas.captureStream === 'function';
+
+      // Automatically engage respectful 16:9 widescreen (`848×256`) on widescreen displays
+      // (16:9 TVs, laptops, ultrawides, AND widescreen iPhones even when opened in portrait so
+      // rotating to landscape immediately fills the screen!) while keeping 4:3 displays (iPad) 4:3.
+      var initVw = window.innerWidth || (document.documentElement ? document.documentElement.clientWidth : 640);
+      var initVh = window.innerHeight || (document.documentElement ? document.documentElement.clientHeight : 480);
+      var scrW = (typeof window.screen !== 'undefined' && window.screen.width) ? window.screen.width : initVw;
+      var scrH = (typeof window.screen !== 'undefined' && window.screen.height) ? window.screen.height : initVh;
+      var scrLong = Math.max(scrW, scrH);
+      var scrShort = Math.min(scrW, scrH);
+      var initWide = hasIosVideoFs
+        ? (scrShort > 0 && (scrLong / scrShort) >= 1.48)
+        : (initVh > 0 && (initVw / initVh) >= 1.48);
+      if (initWide) {
+        applyAspectMode(true);
+        engine.setWidescreenHint(true);
+      }
 
       // iPhone Safari does not expose `Element.requestFullscreen()` on `<div>`/`<canvas>`,
-      // only `HTMLVideoElement.webkitEnterFullscreen()`. Pre-arm a muted 4:3 (`640×480`)
-      // offscreen mirror canvas + `<video>` stream when `captureStream` is available.
-      var iosMirrorCanvas = null;
-      var iosMirrorCtx = null;
+      // only `HTMLVideoElement.webkitEnterFullscreen()`. Pre-arm a muted offscreen mirror
+      // canvas (`848×476` in 16:9, `640×480` in 4:3) + `<video>` stream when available.
       var iosVideo = null;
-      if (!reqFsFn && typeof HTMLVideoElement !== 'undefined' &&
-          typeof HTMLVideoElement.prototype.webkitEnterFullscreen === 'function' &&
-          typeof canvas.captureStream === 'function') {
+      if (hasIosVideoFs) {
         try {
+          var mirrorW = widescreen ? CANVAS_WIDE_W : CANVAS_W;
+          var mirrorH = widescreen ? 476 : 480;
           iosMirrorCanvas = document.createElement('canvas');
-          iosMirrorCanvas.width = 640;
-          iosMirrorCanvas.height = 480;
+          iosMirrorCanvas.width = mirrorW;
+          iosMirrorCanvas.height = mirrorH;
           iosMirrorCtx = iosMirrorCanvas.getContext('2d', { alpha: false }) || iosMirrorCanvas.getContext('2d');
           iosMirrorCtx.imageSmoothingEnabled = false;
           iosMirrorCtx.fillStyle = '#000';
-          iosMirrorCtx.fillRect(0, 0, 640, 480);
+          iosMirrorCtx.fillRect(0, 0, mirrorW, mirrorH);
 
           iosVideo = document.createElement('video');
           iosVideo.muted = true;
@@ -11444,9 +11478,9 @@
 
       function presentFrame() {
         ctx2d.putImageData(imgData, 0, 0);
-        if (iosMirrorCtx) {
+        if (iosMirrorCtx && iosMirrorCanvas) {
           iosMirrorCtx.imageSmoothingEnabled = false;
-          iosMirrorCtx.drawImage(canvas, 0, 0, 640, 480);
+          iosMirrorCtx.drawImage(canvas, 0, 0, iosMirrorCanvas.width, iosMirrorCanvas.height);
         }
       }
 
@@ -11478,19 +11512,6 @@
 
       if (fsBtn && !reqFsFn && !iosVideo) {
         fsBtn.style.display = 'none';
-      }
-
-      // Automatically engage respectful 16:9 widescreen (`848×256`) on widescreen displays
-      // (16:9 TVs, laptops, ultrawides) while keeping 4:3 displays (iPad 2) and iPhone
-      // 4:3 `captureStream` fullscreen strictly 4:3. Toggle anytime with `A` or HUD button.
-      var initVw = window.innerWidth || (document.documentElement ? document.documentElement.clientWidth : 640);
-      var initVh = window.innerHeight || (document.documentElement ? document.documentElement.clientHeight : 480);
-      if (!iosVideo && initVh > 0 && (initVw / initVh) >= 1.48) {
-        applyAspectMode(true);
-        engine.setWidescreenHint(true);
-      }
-      if (aspectBtn && iosVideo) {
-        aspectBtn.style.display = 'none';
       }
 
       var starting = false;
@@ -11749,7 +11770,6 @@
       }
 
       function toggleWidescreen() {
-        if (iosVideo) return;
         applyAspectMode(!widescreen);
         engine.setWidescreenHint(widescreen);
         if (started) {
