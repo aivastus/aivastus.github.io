@@ -9503,8 +9503,13 @@
       var sc = SCENES[this.sceneIdx];
       var data = this.data11a;
       var m = this.camMat;
-      var cxScr = 165 + padLo + sc.dxOff;
-      var cyScr = 128 + 32 + sc.dyOff;
+      // Scale camera focal & center by `loW / 320` so the original 320×192 Amiga frustum
+      // fills the full widescreen width (hiding all off-screen spawns, exits, and Scene 1's
+      // f=438->441 right-edge turnaround cleanly off-screen even on 19.5:9 iPhone landscape!).
+      var wideScale = loW / SRC_W;
+      var wideFocal = Math.round(sc.focal * wideScale);
+      var cxScr = Math.round(loW * 0.5 + (5 + sc.dxOff) * wideScale);
+      var cyScr = Math.round(128 + (32 + sc.dyOff) * wideScale);
       var self = this;
 
       function projectRawVert(rawX, rawY, rawZ, tx, ty, tz) {
@@ -9517,8 +9522,8 @@
         var denom = Math.max(64, zr + 0x5DC);
         return {
           xr: xr, yr: yr, zr: zr,
-          sx: cxScr + divTrunc(xr * sc.focal, denom),
-          sy: cyScr + divTrunc(yr * sc.focal, denom),
+          sx: cxScr + divTrunc(xr * wideFocal, denom),
+          sy: cyScr + divTrunc(yr * wideFocal, denom),
         };
       }
 
@@ -9690,8 +9695,10 @@
       var data = this.data11a;
       var sc = SCENES[this.sceneIdx];
       var m = this.camMat;
-      var cxScr = 165 + padLo + sc.dxOff;
-      var cyScr = 128 + 32 + sc.dyOff;
+      var wideScale = loW / SRC_W;
+      var wideFocal = Math.round(sc.focal * wideScale);
+      var cxScr = Math.round(loW * 0.5 + (5 + sc.dxOff) * wideScale);
+      var cyScr = Math.round(128 + (32 + sc.dyOff) * wideScale);
 
       var px = this._lampPx;
       var py = this._lampPy;
@@ -9709,8 +9716,8 @@
         vy[i] = yr;
         pz[i] = zr;
         var denom = Math.max(64, zr + 0x5DC);
-        px[i] = cxScr + divTrunc(xr * sc.focal, denom);
-        py[i] = cyScr + divTrunc(yr * sc.focal, denom);
+        px[i] = cxScr + divTrunc(xr * wideFocal, denom);
+        py[i] = cyScr + divTrunc(yr * wideFocal, denom);
       }
 
       var drawList = [];
