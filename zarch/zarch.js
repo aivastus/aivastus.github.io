@@ -5438,13 +5438,20 @@ class WebGLVirusRenderer {
 
   addVirusBevelPanel(bx, by, bw, bh, accent) {
     this.addRect(bx, by, bw, bh, [0.04, 0.055, 0.095, 0.90]);
-    const hi = [0.54, 0.62, 0.74, 0.92], lo = [0.01, 0.02, 0.04, 0.96];
-    this.addRect(bx, by, bw, 1.1, hi);
-    this.addRect(bx, by, 1.1, bh, hi);
-    this.addRect(bx, by + bh - 1.2, bw, 1.2, lo);
-    this.addRect(bx + bw - 1.2, by, 1.2, bh, lo);
-    this.addRect(bx + 2.5, by + 2.2, bw - 5.0, 0.9, accent);
-    this.addRect(bx + 2.5, by + bh - 3.1, bw - 5.0, 0.9, [accent[0], accent[1], accent[2], accent[3] * 0.55]);
+    // Symmetric metallic outer rim + inner bevel highlights
+    const rim = [0.46, 0.54, 0.66, 0.90], hi = [0.62, 0.70, 0.82, 0.92], lo = [0.01, 0.02, 0.04, 0.95];
+    this.addRect(bx, by, bw, 1.0, hi);
+    this.addRect(bx, by, 1.0, bh, rim);
+    this.addRect(bx + bw - 1.0, by, 1.0, bh, rim);
+    this.addRect(bx, by + bh - 1.0, bw, 1.0, lo);
+    // Exact symmetric top & bottom tactical accent stripes
+    this.addRect(bx + 2.6, by + 2.4, bw - 5.2, 0.9, accent);
+    this.addRect(bx + 2.6, by + bh - 3.3, bw - 5.2, 0.9, accent);
+  }
+
+  centerTextY(centerY, size) {
+    // Visual ink center of our 64x64 chamfered font cell sits at y - 0.8 + 0.443 * size
+    return this.hdMode ? (centerY + 0.8 - 0.443 * size) : (centerY - 4.0);
   }
 
   addClassicGlyph(x, y, c, ch) {
@@ -5739,15 +5746,23 @@ class WebGLVirusRenderer {
       this.addHudText(82, by + 68, 7.6, [1.0, 0.90, 0.32, 1], `BONUS:      ${game.tallyBonus}`);
       if (game.tallyRemaining <= 0) this.addCenteredHudText(160, by + 94, 6.8, [0.86, 0.94, 1.0, 1], 'PRESS TO PLAY');
     } else if (game.mode === 5 || (!game.cheatInfiniteLives && game.mode === 3 && game.lives <= 1 && game.modeTimer >= 16)) {
-      const bx = 88, by = 84, bw = 144, bh = 28;
-      if (this.hdMode) this.addVirusBevelPanel(bx, by, bw, bh, [1.0, 0.24, 0.24, 0.95]);
+      const isOver = (game.mode === 5);
+      const bx = 80, bw = 160;
+      const bh = isOver ? 48 : 30;
+      const by = isOver ? 74 : 83;
+      if (this.hdMode) this.addVirusBevelPanel(bx, by, bw, bh, [1.0, 0.24, 0.24, 0.92]);
       else this.addRect(bx, by, bw, bh, [0.03, 0.04, 0.10, 0.86]);
-      this.addCenteredHudText(160, by + 8.5, 10.6, [1, 0.30, 0.25, 1], 'GAME OVER');
-      if (game.mode === 5) this.addCenteredHudText(160, 174, 7.2, [1, 1, 1, 1], 'PRESS TO PLAY');
+      if (isOver) {
+        this.addCenteredHudText(160, this.centerTextY(by + 16.5, 11.4), 11.4, [1.0, 0.28, 0.24, 1.0], 'GAME OVER');
+        this.addRect(bx + 18, by + 28.5, bw - 36, 0.7, [0.46, 0.54, 0.66, 0.45]);
+        this.addCenteredHudText(160, this.centerTextY(by + 37.5, 6.8), 6.8, [0.96, 0.98, 1.0, 1.0], 'PRESS TO PLAY');
+      } else {
+        this.addCenteredHudText(160, this.centerTextY(by + bh * 0.5, 11.4), 11.4, [1.0, 0.28, 0.24, 1.0], 'GAME OVER');
+      }
     } else if (game.demoMode) {
       if (this.hdMode) {
-        this.addVirusBevelPanel(84, 182, 152, 15, [1.0, 0.84, 0.22, 0.85]);
-        this.addCenteredHudText(160, 186.2, 6.8, [1.0, 0.90, 0.30, 1.0], 'DEMO - PRESS TO PLAY');
+        this.addVirusBevelPanel(84, 182, 152, 15, [1.0, 0.84, 0.22, 0.88]);
+        this.addCenteredHudText(160, this.centerTextY(189.5, 6.8), 6.8, [1.0, 0.90, 0.30, 1.0], 'DEMO - PRESS TO PLAY');
       } else {
         this.addCenteredHudText(160, 188, 8.0, this.assets.colorRGBA(7), 'DEMO - PRESS TO PLAY');
       }
@@ -6102,9 +6117,10 @@ async function boot() {
       lmb = false; rmb = false; midBtn = false;
     });
 
-    // HTML5 Gamepad API (PS5 DualSense / Xbox controller with calibrated flight & low-pass smoothing)
+    // HTML5 Gamepad API (PS5 DualSense / Xbox controller — supports both W3C 'standard'
+    // mapping in Safari/Chrome AND macOS Firefox raw HID DualSense mapping!)
     let gpSmoothX = 0, gpSmoothY = 0;
-    let gpPrevPause = false, gpPrevCheat = false, gpPrevStart = false;
+    let gpPrevPause = false, gpPrevCheat = false, gpPrevBtnMask = 0;
     let gpModeActive = false;
 
     function pollGamepad() {
@@ -6113,17 +6129,21 @@ async function boot() {
       for (const p of pads) { if (p && p.connected) { gp = p; break; } }
       if (!gp) {
         gpSmoothX = 0; gpSmoothY = 0;
-        gpPrevPause = false; gpPrevCheat = false; gpPrevStart = false;
+        gpPrevPause = false; gpPrevCheat = false; gpPrevBtnMask = 0;
         return { active: false };
       }
 
-      // Use whichever stick has larger deflection (left or right stick)
+      const isStandard = gp.mapping === 'standard';
       const lx = gp.axes[0] || 0, ly = -(gp.axes[1] || 0);
-      const rx = gp.axes[2] || 0, ry = -(gp.axes[3] || 0);
-      const lMag = Math.hypot(lx, ly), rMag = Math.hypot(rx, ry);
-      const rawX = lMag >= rMag ? lx : rx;
-      const rawY = lMag >= rMag ? ly : ry;
-      const mag = Math.max(lMag, rMag);
+      const lMag = Math.hypot(lx, ly);
+      // Only read Right Stick on standard mapping (on Firefox raw HID, axes[3]/axes[4] are analog triggers resting at -1.0!)
+      let rawX = lx, rawY = ly, mag = lMag;
+      if (isStandard && gp.axes.length >= 4) {
+        const rx = gp.axes[2] || 0, ry = -(gp.axes[3] || 0);
+        const rMag = Math.hypot(rx, ry);
+        if (rMag > lMag) { rawX = rx; rawY = ry; mag = rMag; }
+      }
+
       const dz = 0.13;
       let tx = 0, ty = 0;
       if (mag > dz) {
@@ -6135,19 +6155,33 @@ async function boot() {
       gpSmoothY += (ty - gpSmoothY) * 0.55;
 
       const btn = (i) => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.18));
-      // PS5 DualSense / standard gamepad mapping:
-      //   R1 (5) / L1 (4) / Cross (0): Fly / Thruster
-      //   R2 (7) / Square (2): Fire (Autocannon)
-      //   L2 (6) / Circle (1) / Triangle (3): Homing Missile
-      const thrust = btn(5) || btn(4) || btn(0);
-      const fire = btn(7) || btn(2);
-      const missile = btn(6) || btn(1) || btn(3);
+      const bL1 = btn(4);
+      const bR1 = btn(5);
+      const bL2 = btn(6);
+      const bR2 = btn(7);
+      // Face button indices differ between W3C 'standard' (Cross=0, Circle=1, Square=2, Tri=3)
+      // and macOS Firefox raw HID DualSense (Square=0, Cross=1, Circle=2, Tri=3)
+      const bCross = isStandard ? btn(0) : btn(1);
+      const bCircle = isStandard ? btn(1) : btn(2);
+      const bSquare = isStandard ? btn(2) : btn(0);
+      const bTriangle = btn(3);
+
+      // Requested ergonomic DualSense layout:
+      //   R1 / L1 (or Cross): Fly / Thruster
+      //   R2 (or Square): Fire (Autocannon)
+      //   L2 (or Circle / Triangle): Homing Missile
+      const thrust = bR1 || bL1 || bCross;
+      const fire = bR2 || bSquare;
+      const missile = bL2 || bCircle || bTriangle;
       const pauseNow = btn(9);         // Options/Start
       const cheatNow = btn(15);        // D-pad Right
-      let anyBtnNow = false;
-      for (let i = 0; i < gp.buttons.length; i++) {
-        if (btn(i)) { anyBtnNow = true; break; }
+
+      let btnMask = 0;
+      const maxBtns = Math.min(gp.buttons.length, 24);
+      for (let i = 0; i < maxBtns; i++) {
+        if (btn(i)) btnMask |= (1 << i);
       }
+      const newlyPressed = (btnMask & ~gpPrevBtnMask) !== 0;
 
       if (pauseNow && !gpPrevPause && game.mode === GameMode.playing) {
         game.paused = !game.paused;
@@ -6156,12 +6190,12 @@ async function boot() {
       if (cheatNow && !gpPrevCheat) {
         game.cheatInfiniteLives = !game.cheatInfiniteLives;
       }
-      const spacePulse = anyBtnNow && !gpPrevStart && (game.mode !== GameMode.playing || game.demoMode);
+      const spacePulse = newlyPressed && (game.mode !== GameMode.playing || game.demoMode);
       gpPrevPause = pauseNow;
       gpPrevCheat = cheatNow;
-      gpPrevStart = anyBtnNow;
+      gpPrevBtnMask = btnMask;
 
-      if (mag > dz || anyBtnNow) {
+      if (mag > dz || btnMask !== 0) {
         gpModeActive = true;
         touchModeActive = false;
       }
